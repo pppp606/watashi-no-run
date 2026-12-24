@@ -1,0 +1,52 @@
+name: WatashiNoRun
+options:
+  bundleIdPrefix: local.watashi
+  deploymentTarget:
+    iOS: "18.0"
+  developmentLanguage: ja
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    # 実機・Mac で動かすための開発チーム（個人の Apple Development 証明書）
+    DEVELOPMENT_TEAM: X533C52QFM
+    CODE_SIGN_STYLE: Automatic
+packages:
+  RunKit:
+    path: Packages/RunKit
+targets:
+  WatashiNoRun:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+    dependencies:
+      - package: RunKit
+        product: RunCore
+      - package: RunKit
+        product: RunServices
+      - package: RunKit
+        product: WatashiUI
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.watashi.run
+        PRODUCT_NAME: 私のラン
+        TARGETED_DEVICE_FAMILY: "1"
+        INFOPLIST_KEY_CFBundleDisplayName: 私のラン
+        GENERATE_INFOPLIST_FILE: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: 私のラン
+        CFBundleDevelopmentRegion: ja
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIUserInterfaceStyle: Light
+        UIBackgroundModes: [location, audio]
+        NSLocationWhenInUseUsageDescription: ランの距離とペース
+        NSLocationAlwaysAndWhenInUseUsageDescription: 画面ロック中のランの記録
+        NSMotionUsageDescription: ピッチと登り下り

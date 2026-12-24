@@ -1,0 +1,205 @@
+import Foundation
+import Observation
+import RunCore
+import RunServices
+import SwiftData
+
+@MainActor @Observable
+final class AppModel {
+    let context: ModelContext
+    let secrets: SecretStore = KeychainStore()
+    let speech = SpeechService()
+
+    var llmSettings: LLMSettings { didSet { llmSettings.save(); invalidateCoach() } }
+    var voiceID: String? {
+        didSet { UserDefaults.standard.set(voiceID, forKey: "voiceID"); speech.voiceID = voiceID }
+    }
+    /// 声の速さ（AVSpeechUtterance の rate）
+    var speechRate: Float {
+        didSet { UserDefaults.standard.set(speechRate, forKey: "speechRate"); speech.rate = speechRate }
+    }
+
+    private(set) var runs: [RunRecord] = []
+    private(set) var goals: [GoalRecord] = []
+    private(set) var session: RunSession?
+
+    /// 走る前の文章と、そこから決まった読み上げ方
+    var planText: String {
+        didSet { UserDefaults.standard.set(planText, forKey: "planText") }
+    }
+    private(set) var preview: RunPolicy?
+    private(set) var previewText: String?
+    private(set) var previewing = false
+    private(set) var previewError: String?
+
+    init(context: ModelContext) {
+        self.context = context
+        self.llmSettings = LLMSettings.load()
+        let d = UserDefaults.standard
+        self.voiceID = d.string(forKey: "voiceID")
+        self.speechRate = d.object(forKey: "speechRate") as? Float ?? 0.52
+        self.planText = d.string(forKey: "planText") ?? ""
+        speech.voiceID = voiceID
+        speech.rate = speechRate
+        closeUnfinished()
+        reload()
+        _ = coach
+        SpeechService.preloadVoices()
+    }
+
+    func reload() {
+        runs = (try? context.fetch(FetchDescriptor<RunRecord>(sortBy: [SortDescriptor(\.startedAt, order: .reverse)]))) ?? []
+        goals = (try? context.fetch(FetchDescriptor<GoalRecord>(sortBy: [SortDescriptor(\.createdAt)]))) ?? []
+    }
+
+    /// 前回アプリが途中で終了したランは、保存済みの所までで終わったことにする
+    private func closeUnfinished() {
+        let open = (try? context.fetch(FetchDescriptor<RunRecord>(predicate: #Predicate { !$0.finished }))) ?? []
+        for r in open {
+            r.finished = true
+            r.endedAt = r.endedAt ?? r.startedAt.addingTimeInterval(r.seconds)
+            if r.distance < 50 { context.delete(r) }
+        }
+        try? context.save()
+    }
+
+    // MARK: コーチ
+
+    /// キーチェーンを読むのは設定が変わったときだけにする（画面を描くたびに読まない）
+    @ObservationIgnored private var coachCache: Coach??
+    /// コーチが使えるか（キーがあるか）。画面の表示切り替えに使う
+    private(set) var hasCoach = false
+
+    var coach: Coach? {
+        if let c = coachCache { return c }
+        var c: Coach?
+        if let client = try? LLMFactory.client(for: llmSettings.provider, secrets: secrets) {
+            c = Coach(client: client, model: llmSettings.currentModel, runModel: llmSettings.currentRunModel)
+        }
+        coachCache = .some(c)
+        if hasCoach != (c != nil) { hasCoach = c != nil }
+        return c
+    }
+
+    /// プロバイダー・モデル・キーが変わったら呼ぶ
+    func invalidateCoach() {
+        coachCache = nil
+        _ = coach
+    }
+
+    func background(excluding id: UUID? = nil, now: Date = Date()) -> CoachBackground {
+        CoachBackground(goals: goals.map(\.goal),
+                        history: runs.filter { $0.finished && $0.id != id && $0.distance >= 200 }.map(\.digest),
+                        now: now)
+    }
+
+    // MARK: 走る前
+
+    /// 文章から読み上げ方を決める（LLM、使えなければ端末内）
+    func refreshPreview() async {
+        let text = planText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard previewText != text || preview?.source != .llm else { return }
+        previewText = text
+        preview = PolicyFallback.policy(from: text)
+        previewError = nil
+        guard let coach else { previewError = "LLMなし"; return }
+        previewing = true
+        defer { previewing = false }
+        do {
+            let p = try await coach.policy(plan: text, background: background(), timeout: 25)
+            // 待っている間に文章が変わっていたら捨てる
+            if previewText == text { preview = p }
+        } catch {
+            if previewText == text { previewError = "端末内" }
+        }
+    }
+
+    func startRun() {
+        guard session == nil else { return }
+        let text = planText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ready = previewText == text ? preview : nil
+        let policy = ready ?? PolicyFallback.policy(from: text)
+        let s = RunSession(plan: text, policy: policy, policyIsFinal: ready?.source == .llm, coach: coach,
+                           background: background(), speech: speech, context: context)
+        session = s
+        s.start()
+    }
+
+    func finishRun() {
+        guard let s = session else { return }
+        s.finish()
+        session = nil
+        planText = ""
+        previewText = nil
+        preview = nil
+        reload()
+    }
+
+    func delete(_ run: RunRecord) {
+        context.delete(run)
+        try? context.save()
+        reload()
+    }
+
+    // MARK: 目標
+
+    @discardableResult
+    func addGoal(_ text: String) -> GoalRecord {
+        let g = GoalRecord(text: text)
+        context.insert(g)
+        try? context.save()
+        reload()
+        return g
+    }
+
+    func saveGoals() {
+        try? context.save()
+        reload()
+    }
+
+    func complete(_ goal: GoalRecord, result: String, at date: Date = Date()) {
+        goal.status = .done
+        goal.completedAt = date
+        goal.result = result
+        saveGoals()
+    }
+
+    func delete(_ goal: GoalRecord) {
+        context.delete(goal)
+        saveGoals()
+    }
+
+    var activeGoals: [GoalRecord] { goals.filter { $0.status == .active } }
+    var doneGoals: [GoalRecord] {
+        goals.filter { $0.status == .done }.sorted { ($0.completedAt ?? $0.createdAt) > ($1.completedAt ?? $1.createdAt) }
+    }
+
+    // MARK: チャット
+
+    func review(for r: RunRecord) -> RunReview {
+        RunReview(date: r.startedAt, plan: r.plan, policySummary: r.policy.summary, distance: r.distance, seconds: r.seconds,
+                  splits: r.splits, averageCadence: r.averageCadence,
+                  spoken: r.spoken.map { "\(RunFormat.km($0.d))km \($0.kind.label)：\($0.text)" }, note: r.note,
+                  terrain: r.policy.terrain)
+    }
+
+    /// コーチに返事をもらう。chat が空なら最初の質問
+    func askCoach(about r: RunRecord) async throws -> CoachChatReply? {
+        guard let coach else { return nil }
+        let msgs = r.chat.map { LLMMessage($0.role == .user ? .user : .assistant, $0.text) }
+        let reply = try await coach.chat(review: review(for: r), chat: msgs, background: background(excluding: r.id))
+        var c = r.chat
+        c.append(ChatEntry(role: .assistant, text: reply.reply, at: Date()))
+        r.chat = c
+        if !reply.note.isEmpty { r.note = reply.note }
+        try? context.save()
+        return reply
+    }
+
+    func appendUserMessage(_ text: String, to r: RunRecord) {
+        var c = r.chat
+        c.append(ChatEntry(role: .user, text: text, at: Date()))
+        r.chat = c
+        try? context.save()
+    }
+}

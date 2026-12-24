@@ -1,0 +1,408 @@
+import Foundation
+import Testing
+@testable import RunCore
+
+/// 北へ一定のペースで進む測位を作る（1秒ごと）
+func straightRun(start: Date, seconds: Int, pace: Double, accuracy: Double = 5, from offset: Int = 0, lat0: Double = 35.6) -> [LocationSample] {
+    let mPerDeg = 111_195.0
+    let speed = 1000 / pace
+    return (offset..<(offset + seconds)).map { i in
+        LocationSample(timestamp: start.addingTimeInterval(Double(i)), latitude: lat0 + Double(i) * speed / mPerDeg,
+                       longitude: 139.7, horizontalAccuracy: accuracy, speed: speed)
+    }
+}
+
+/// 区間ごとにペースを変えた測位
+func variableRun(start: Date, legs: [(seconds: Int, pace: Double)], accuracy: Double = 5) -> [LocationSample] {
+    let mPerDeg = 111_195.0
+    var out: [LocationSample] = []
+    var lat = 35.6
+    var t = 0
+    for leg in legs {
+        let v = 1000 / leg.pace
+        for _ in 0..<leg.seconds {
+            out.append(LocationSample(timestamp: start.addingTimeInterval(Double(t)), latitude: lat, longitude: 139.7, horizontalAccuracy: accuracy, speed: v))
+            lat += v / mPerDeg
+            t += 1
+        }
+    }
+    return out
+}
+
+@Suite struct FormatTests {
+    @Test func pace() {
+        #expect(RunFormat.pace(270) == "4:30")
+        #expect(RunFormat.pace(nil) == "—")
+        #expect(SpeechFormat.pace(312) == "5分12秒")
+        #expect(SpeechFormat.pace(300) == "5分ちょうど")
+    }
+
+    @Test func distanceAndDuration() {
+        #expect(SpeechFormat.distance(3000) == "3キロ")
+        #expect(SpeechFormat.distance(3500) == "3.5キロ")
+        #expect(SpeechFormat.distance(500) == "500メートル")
+        #expect(SpeechFormat.duration(3725) == "1時間2分")
+        #expect(SpeechFormat.duration(3725, withSeconds: true) == "1時間2分5秒")
+        #expect(SpeechFormat.duration(1200) == "20分")
+        #expect(RunFormat.duration(6723) == "1:52:03")
+        #expect(RunFormat.duration(2200) == "36:40")
+    }
+
+    @Test func diff() {
+        #expect(SpeechFormat.diff(pace: 278, target: 270) == "目標より8秒遅い")
+        #expect(SpeechFormat.diff(pace: 265, target: 270) == "目標より5秒速い")
+        #expect(SpeechFormat.diff(pace: 272, target: 270) == "目標どおり")
+    }
+}
+
+@Suite struct PolicyFallbackTests {
+    @Test func paceRun() {
+        let p = PolicyFallback.policy(from: "ペースランでキロ4:30で行けるところまで走る予定です")
+        #expect(p.targetPace == 270)
+        #expect(p.fastBound == 260)
+        #expect(p.slowBound == 280)
+        #expect(p.plannedDistance == nil)
+        #expect(p.intervalUnit == .distance && p.intervalValue == 1000)
+        #expect(p.summary == "1kmごと・4:20–4:40 /km・距離未定")
+    }
+
+    @Test func lsdByTime() {
+        let p = PolicyFallback.policy(from: "今日はLSDで2時間が目標です")
+        #expect(p.plannedDuration == 7200)
+        #expect(p.targetPace == nil)
+        #expect(p.intervalUnit == .time && p.intervalValue == 600)
+    }
+
+    @Test func variants() {
+        #expect(PolicyFallback.policy(from: "キロ5分半で10キロ").targetPace == 330)
+        #expect(PolicyFallback.policy(from: "キロ5分半で10キロ").plannedDistance == 10_000)
+        #expect(PolicyFallback.policy(from: "４分５０秒で１５ｋｍ").targetPace == 290)
+        #expect(PolicyFallback.policy(from: "４分５０秒で１５ｋｍ").plannedDistance == 15_000)
+        #expect(PolicyFallback.policy(from: "キロ5分で90分").plannedDuration == 5400)
+        #expect(PolicyFallback.policy(from: "キロ5分で90分").targetPace == 300)
+        #expect(PolicyFallback.policy(from: "1時間半ジョグ").plannedDuration == 5400)
+        #expect(PolicyFallback.policy(from: "").summary == "1kmごと")
+        #expect(PolicyFallback.policy(from: "4:30/kmで").plannedDistance == nil)
+    }
+
+    @Test func sanitize() {
+        let p = RunPolicy(intervalUnit: .distance, intervalValue: 50, targetPace: 270, fastBound: 300, slowBound: 250).sanitized()
+        #expect(p.intervalValue == 200)
+        #expect(p.fastBound == nil && p.slowBound == nil)
+    }
+}
+
+@Suite struct TrackerTests {
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+    @Test func steadyPaceAndSplits() {
+        var t = RunTracker(startedAt: start)
+        for s in straightRun(start: start, seconds: 1350, pace: 270) { t.add(s) }
+        #expect(abs(t.distance - 5000) < 30)
+        #expect(t.splits.count == 4 || t.splits.count == 5)
+        for s in t.splits { #expect(abs((s.pace ?? 0) - 270) < 2) }
+        #expect(abs((t.recentPace() ?? 0) - 270) < 3)
+        #expect(abs((t.averagePace ?? 0) - 270) < 3)
+    }
+
+    @Test func badAccuracyAndJumpsIgnored() {
+        var t = RunTracker(startedAt: start)
+        var samples = straightRun(start: start, seconds: 200, pace: 300)
+        // 精度の悪い点と飛び
+        samples[50].horizontalAccuracy = 80
+        samples[100].latitude += 0.01
+        for s in samples { t.add(s) }
+        #expect(abs(t.distance - 199.0 / 300 * 1000) < 15)
+    }
+
+    @Test func stationaryJitterNotCounted() {
+        var t = RunTracker(startedAt: start)
+        for i in 0..<120 {
+            let j = Double(i % 2) * 0.00002 // 約2m
+            t.add(LocationSample(timestamp: start.addingTimeInterval(Double(i)), latitude: 35.6 + j, longitude: 139.7, horizontalAccuracy: 5, speed: 0))
+        }
+        #expect(t.distance < 5)
+    }
+
+    @Test func pauseExcludesTimeAndGap() {
+        var t = RunTracker(startedAt: start)
+        for s in straightRun(start: start, seconds: 300, pace: 300) { t.add(s) }
+        t.pause(at: start.addingTimeInterval(300))
+        t.resume(at: start.addingTimeInterval(600))
+        // 一時停止中に500m離れた場所から再開
+        for s in straightRun(start: start, seconds: 300, pace: 300, from: 600, lat0: 35.605) { t.add(s) }
+        #expect(abs(t.elapsed(at: start.addingTimeInterval(900)) - 600) < 0.5)
+        #expect(abs(t.distance - 2000) < 20)
+        #expect(Set(t.track.map(\.seg)) == [0, 1])
+    }
+
+    @Test func gpsWeak() {
+        var t = RunTracker(startedAt: start)
+        for s in straightRun(start: start, seconds: 60, pace: 300) { t.add(s) }
+        #expect(!t.isGPSWeak(at: start.addingTimeInterval(65)))
+        #expect(t.isGPSWeak(at: start.addingTimeInterval(85)))
+    }
+}
+
+@Suite struct CueEngineTests {
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+    func run(_ samples: [LocationSample], policy: RunPolicy, baseline: Double? = nil, altitude: ((Double) -> Double)? = nil) -> [Cue] {
+        var t = RunTracker(startedAt: start)
+        var e = CueEngine(policy: policy)
+        e.baselinePace = baseline
+        var cues: [Cue] = []
+        for s in samples {
+            if let altitude { t.addAltitude(altitude(t.distance)) }
+            t.add(s)
+            cues += e.update(RunSnapshot(elapsed: t.elapsed(at: s.timestamp), distance: t.distance, recentPace: t.recentPace(),
+                                         gpsWeak: t.isGPSWeak(at: s.timestamp), grade: t.recentGrade()))
+        }
+        return cues
+    }
+
+    @Test func noTooSlowOnClimb() {
+        let p = PolicyFallback.policy(from: "4:30")
+        // 1.2kmまで平地を4:30、そのあと8%の登りを6:00
+        let samples = variableRun(start: start, legs: [(324, 270), (900, 360)])
+        let flat = run(samples, policy: p)
+        #expect(!flat.filter { $0.kind == .tooSlow }.isEmpty)
+        let hill = run(samples, policy: p, altitude: { d in max(0, d - 1200) * 0.08 })
+        #expect(hill.filter { $0.kind == .tooSlow }.isEmpty, "\(hill)")
+    }
+
+    @Test func noTooFastOnDescent() {
+        let p = RunPolicy(fastBound: 330)
+        let samples = straightRun(start: start, seconds: 1200, pace: 290)
+        let down = run(samples, policy: p, altitude: { d in -d * 0.06 })
+        #expect(down.filter { $0.kind == .tooFast }.isEmpty)
+    }
+
+    @Test func noFadingOnTrail() {
+        let samples = variableRun(start: start, legs: [(900, 300), (900, 360)])
+        let road = run(samples, policy: .default, baseline: 300)
+        #expect(!road.filter { $0.kind == .fading }.isEmpty)
+        let trail = run(samples, policy: RunPolicy(terrain: .trail), baseline: 300)
+        #expect(trail.filter { $0.kind == .fading }.isEmpty)
+    }
+
+    @Test func periodicEveryKm() {
+        let cues = run(straightRun(start: start, seconds: 1360, pace: 270), policy: .default)
+        #expect(cues.filter { $0.kind == .periodic }.count == 5)
+        #expect(cues.allSatisfy { $0.kind == .periodic })
+    }
+
+    @Test func timeInterval() {
+        let p = RunPolicy(intervalUnit: .time, intervalValue: 600)
+        let cues = run(straightRun(start: start, seconds: 1850, pace: 360), policy: p)
+        #expect(cues.filter { $0.kind == .periodic }.map { Int($0.elapsed) } == [600, 1200, 1800])
+    }
+
+    @Test func tooSlowNeedsSustain() {
+        let p = PolicyFallback.policy(from: "4:30")
+        // 1.5km目標どおり → 30秒だけ遅い → 戻る → 長く遅い
+        let samples = variableRun(start: start, legs: [(400, 270), (30, 330), (200, 270), (600, 320)])
+        let cues = run(samples, policy: p)
+        let slow = cues.filter { $0.kind == .tooSlow }
+        // 30秒だけの遅れ（1.5km付近）では言わず、長い遅れ（2.5km以降）で初めて言う
+        #expect(slow.first.map { $0.distance > 2500 } == true, "\(cues)")
+        #expect(slow.count == 3)
+        #expect(cues.filter { $0.kind == .tooFast }.isEmpty)
+    }
+
+    @Test func tooFastCooldown() {
+        let p = RunPolicy(fastBound: 330)
+        let cues = run(straightRun(start: start, seconds: 1500, pace: 290), policy: p)
+        let fast = cues.filter { $0.kind == .tooFast }
+        // 初回のあと、3分かつ600mを空けて繰り返す
+        #expect(fast.count >= 2)
+        for (a, b) in zip(fast, fast.dropFirst()) {
+            #expect(b.elapsed - a.elapsed >= 180)
+            #expect(b.distance - a.distance >= 600)
+        }
+    }
+
+    @Test func noPaceCueWhileGPSWeak() {
+        let p = PolicyFallback.policy(from: "4:30")
+        var samples = variableRun(start: start, legs: [(300, 270), (400, 330)])
+        // 遅い区間は精度が悪い
+        for i in 300..<samples.count { samples[i].horizontalAccuracy = 60 }
+        let cues = run(samples, policy: p)
+        #expect(cues.contains { $0.kind == .gpsWeak })
+        #expect(!cues.contains { $0.kind == .tooSlow })
+    }
+
+    @Test func gpsRecovered() {
+        var samples = straightRun(start: start, seconds: 200, pace: 300)
+        for i in 50..<90 { samples[i].horizontalAccuracy = 60 }
+        let kinds = run(samples, policy: .default).map(\.kind)
+        #expect(kinds.filter { $0 == .gpsWeak }.count == 1)
+        #expect(kinds.filter { $0 == .gpsRecovered }.count == 1)
+    }
+
+    @Test func goalAndMilestones() {
+        var p = RunPolicy(plannedDistance: 3000)
+        p.milestones = [.init(unit: .distance, value: 1500, label: "折り返し")]
+        let cues = run(straightRun(start: start, seconds: 1000, pace: 300), policy: p)
+        #expect(cues.filter { $0.kind == .goalReached }.count == 1)
+        #expect(cues.first { $0.kind == .milestone }?.label == "折り返し")
+        // 3km地点は予定到達にまとめ、定期は出さない
+        #expect(cues.filter { $0.kind == .periodic }.count == 2)
+    }
+
+    @Test func fading() {
+        let samples = variableRun(start: start, legs: [(900, 300), (900, 340)])
+        let cues = run(samples, policy: .default, baseline: 300)
+        #expect(cues.contains { $0.kind == .fading })
+    }
+
+    @Test func policyUpdateResetsPeriodic() {
+        var e = CueEngine(policy: .default)
+        _ = e.update(RunSnapshot(elapsed: 600, distance: 2100, recentPace: 290, gpsWeak: false))
+        e.setPolicy(RunPolicy(intervalUnit: .distance, intervalValue: 500), at: RunSnapshot(elapsed: 610, distance: 2150, recentPace: 290, gpsWeak: false))
+        #expect(e.update(RunSnapshot(elapsed: 650, distance: 2400, recentPace: 290, gpsWeak: false)).isEmpty)
+        #expect(e.update(RunSnapshot(elapsed: 700, distance: 2500, recentPace: 290, gpsWeak: false)).map(\.kind) == [.periodic])
+    }
+}
+
+@Suite struct AnnouncerTests {
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+    @Test func periodicText() {
+        var t = RunTracker(startedAt: start)
+        for s in straightRun(start: start, seconds: 900, pace: 280) { t.add(s) }
+        var a = Announcer()
+        let p = PolicyFallback.policy(from: "4:30")
+        let text = a.text(for: Cue(kind: .periodic, distance: 3000, elapsed: 840), policy: p, tracker: t)
+        #expect(text == "3キロ。4分40秒。目標より10秒遅い。")
+        let next = a.text(for: Cue(kind: .periodic, distance: 4000, elapsed: 1110), policy: p, tracker: t)
+        #expect(next == "4キロ。4分30秒。目標どおり。")
+    }
+
+    @Test func timeText() {
+        var t = RunTracker(startedAt: start)
+        for s in straightRun(start: start, seconds: 1300, pace: 360) { t.add(s) }
+        var a = Announcer()
+        let p = RunPolicy(intervalUnit: .time, intervalValue: 1200)
+        #expect(a.text(for: Cue(kind: .periodic, distance: 3330, elapsed: 1200), policy: p, tracker: t) == "20分。3.3キロ。6分0秒。".replacingOccurrences(of: "6分0秒", with: "6分ちょうど"))
+    }
+
+    @Test func finishText() {
+        var t = RunTracker(startedAt: start)
+        for s in straightRun(start: start, seconds: 601, pace: 300) { t.add(s) }
+        var a = Announcer()
+        let s = a.text(for: Cue(kind: .finish, distance: t.distance, elapsed: 600), policy: .default, tracker: t)
+        #expect(s.hasPrefix("終了。2キロ。10分。平均5分"), "\(s)")
+    }
+}
+
+@Suite struct ElevationTests {
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+    @Test func gainLossPerLapAndGrade() throws {
+        var t = RunTracker(startedAt: start)
+        // 1km目は5%登り、2km目は3%下り、気圧計の揺れ（±0.3m）を足す
+        for (i, s) in straightRun(start: start, seconds: 640, pace: 300).enumerated() {
+            let d = t.distance
+            let alt = (d <= 1000 ? d * 0.05 : 50 - (d - 1000) * 0.03) + (i % 2 == 0 ? 0.3 : -0.3)
+            t.addAltitude(alt)
+            t.add(s)
+        }
+        try #require(t.splits.count == 2)
+        #expect(abs((t.splits[0].gain ?? 0) - 50) <= 2, "\(t.splits)")
+        #expect((t.splits[0].loss ?? 99) <= 1)
+        #expect(abs((t.splits[1].loss ?? 0) - 30) <= 2)
+        #expect(abs((t.recentGrade() ?? 0) + 0.03) < 0.005)
+    }
+
+    @Test func noAltimeter() {
+        var t = RunTracker(startedAt: start)
+        for s in straightRun(start: start, seconds: 400, pace: 300) { t.add(s) }
+        #expect(t.elevationGain == nil && t.recentGrade() == nil && t.splits[0].gain == nil)
+    }
+
+    @Test func pauseDoesNotCountElevation() {
+        var t = RunTracker(startedAt: start)
+        t.addAltitude(0)
+        for s in straightRun(start: start, seconds: 100, pace: 300) { t.add(s) }
+        t.pause(at: start.addingTimeInterval(100))
+        t.addAltitude(40)   // 止まっている間に階段を上がった
+        t.resume(at: start.addingTimeInterval(200))
+        for s in straightRun(start: start, seconds: 100, pace: 300, from: 200, lat0: 35.7) { t.add(s) }
+        #expect(t.elevationGain == 0)
+    }
+
+    @Test func fallbackTerrain() {
+        #expect(PolicyFallback.policy(from: "高尾山でトレラン2時間").terrain == .trail)
+        #expect(PolicyFallback.policy(from: "峠走 15km").terrain == .trail)
+        #expect(PolicyFallback.policy(from: "ロードでキロ5分").terrain == .road)
+        #expect(PolicyFallback.policy(from: "キロ4:30で10km").terrain == nil)
+        #expect(PolicyFallback.policy(from: "高尾山でトレラン2時間").summary.hasPrefix("トレイル・"))
+    }
+}
+
+@Suite struct PolicyUpdateTests {
+    @Test func updateDoesNotShortenInterval() {
+        let cur = RunPolicy(intervalUnit: .distance, intervalValue: 1000, targetPace: 270, fastBound: 260, slowBound: 280, openingLine: "開始")
+        let down = cur.acceptingUpdate(RunPolicy(intervalUnit: .distance, intervalValue: 200, fastBound: 330))
+        #expect(down.intervalValue == 1000 && down.targetPace == nil && down.fastBound == 330 && down.openingLine == "開始")
+        let longer = cur.acceptingUpdate(RunPolicy(intervalUnit: .distance, intervalValue: 2000))
+        #expect(longer.intervalValue == 2000)
+        let toTime = cur.acceptingUpdate(RunPolicy(intervalUnit: .time, intervalValue: 60))
+        #expect(toTime.intervalUnit == .distance && toTime.intervalValue == 1000)
+        let toLongTime = cur.acceptingUpdate(RunPolicy(intervalUnit: .time, intervalValue: 600))
+        #expect(toLongTime.intervalUnit == .time && toLongTime.intervalValue == 600)
+    }
+}
+
+@Suite struct CoachContextTests {
+    @Test func goals() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let gs = [
+            Goal(text: "1月3日のマラソンでサブ3.5", createdAt: now),
+            Goal(text: "10月のハーフ", status: .done, createdAt: now, completedAt: now, result: "1:38:12"),
+        ]
+        let o = CoachContext.goalsObject(gs)
+        let active = o["active"] as! [[String: Any]]
+        let done = o["done"] as! [[String: Any]]
+        #expect(active.count == 1 && active[0]["text"] as? String == "1月3日のマラソンでサブ3.5")
+        #expect(done[0]["result"] as? String == "1:38:12")
+        #expect(CoachContext.goals(gs).hasPrefix("{"))
+    }
+
+    @Test func history() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 22, hour: 20))!
+        let runs = [
+            RunDigest(date: cal.date(byAdding: .day, value: -1, to: now)!, distance: 10_000, seconds: 3000, plan: "ジョグ", firstHalfPace: 300, secondHalfPace: 300, note: "楽だった"),
+            RunDigest(date: cal.date(byAdding: .day, value: -9, to: now)!, distance: 30_000, seconds: 10_200, plan: "", firstHalfPace: 330, secondHalfPace: 350, note: ""),
+        ]
+        let o = CoachContext.historyObject(runs, now: now, calendar: cal)
+        let list = o["runs"] as! [[String: Any]]
+        #expect(list[0]["date"] as? String == "2026-12-21")
+        #expect(list[0]["weekday"] as? String == "月")
+        #expect(list[0]["distance_km"] as? Double == 10.0)
+        #expect(list[0]["avg_pace"] as? String == "5:00")
+        #expect(list[0]["note"] as? String == "楽だった")
+        #expect(list[1]["first_half_pace"] as? String == "5:30")
+        let weekly = o["weekly"] as! [[String: Any]]
+        #expect(weekly[0]["week_start"] as? String == "2026-12-21" && weekly[0]["km"] as? Double == 10.0)
+        #expect(weekly[2]["week_start"] as? String == "2026-12-07" && weekly[2]["km"] as? Double == 30.0)
+        #expect((o["longest_run_6w"] as? [String: Any])?["date"] as? String == "2026-12-13")
+        #expect(o["days_since_last_run"] as? Int == 1)
+        let empty = CoachContext.historyObject([], now: now, calendar: cal)
+        #expect((empty["runs"] as! [Any]).isEmpty && empty["days_since_last_run"] is NSNull)
+    }
+
+    @Test func digestHalves() {
+        var track: [TrackPoint] = []
+        for i in 0...100 {
+            let extra: Double = i > 50 ? Double(i - 50) * 3 : 0
+            track.append(TrackPoint(lat: 0, lon: 0, t: Double(i) * 30 + extra, d: Double(i) * 100, seg: 0))
+        }
+        let d = RunDigest.make(date: Date(), track: track, distance: 10_000, seconds: track.last!.t, plan: "", note: "")
+        #expect(abs((d.firstHalfPace ?? 0) - 300) < 1)
+        #expect(abs((d.secondHalfPace ?? 0) - 330) < 1)
+    }
+}

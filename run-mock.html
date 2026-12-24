@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>私のラン — 画面モック</title>
+<style>
+  :root { --paper:#fff; --ink:#141414; --sub:#686868; --rule:#E1E1E1; --surface:#F4F4F4; --quiet:#A6A6A6; --active:#171717; --border:#CFCFCF; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#EDEDED; font-family:-apple-system,"Hiragino Sans",sans-serif; color:var(--ink); font-variant-numeric:tabular-nums; }
+  .wrap { display:flex; gap:36px; flex-wrap:wrap; padding:40px; align-items:flex-start; }
+  .cap { font-size:12px; color:var(--sub); margin:0 0 10px 4px; }
+  .phone { width:390px; height:844px; background:var(--paper); border-radius:44px; box-shadow:0 10px 40px rgba(0,0,0,.18); overflow:hidden; display:flex; flex-direction:column; position:relative; }
+  .status { height:47px; flex:none; }
+  .body { flex:1; overflow:hidden; display:flex; flex-direction:column; }
+  .pad { padding:0 20px; }
+  .tabs { flex:none; border-top:1px solid var(--rule); display:flex; padding:6px 8px 26px; }
+  .tabs div { flex:1; height:48px; display:flex; align-items:center; justify-content:center; color:var(--sub); font-size:20px; position:relative; }
+  .tabs .on { color:var(--ink); font-weight:700; }
+  .tabs .on::before { content:""; position:absolute; top:0; width:30px; height:2px; background:var(--active); }
+  .eyebrow { font-size:13px; font-weight:500; color:var(--sub); }
+  .rule { height:1px; background:var(--rule); }
+  .field { border:1px solid var(--border); border-radius:8px; padding:11px; font-size:16px; min-height:110px; line-height:1.5; }
+  .policy { font-size:13px; color:var(--sub); margin-top:8px; }
+  .btn { height:56px; border-radius:8px; background:var(--active); color:#fff; font-weight:700; font-size:17px; display:flex; align-items:center; justify-content:center; }
+  .btn2 { height:56px; border-radius:8px; border:1px solid var(--border); font-weight:600; font-size:17px; display:flex; align-items:center; justify-content:center; }
+  .small { font-size:13px; color:var(--sub); }
+  .hero { font-size:64px; font-weight:700; letter-spacing:-1px; }
+  .metric { font-size:34px; font-weight:700; }
+  .row { display:flex; justify-content:space-between; align-items:baseline; padding:12px 0; border-bottom:1px solid var(--rule); font-size:15px; }
+  .row .k { font-weight:600; }
+  .map { height:300px; flex:none; background:#E9EEE6; position:relative; overflow:hidden; }
+  .map svg { position:absolute; inset:0; }
+  .tag { display:inline-block; border:1px solid var(--border); border-radius:6px; padding:3px 7px; font-size:12px; font-weight:500; }
+  .bubble { max-width:80%; padding:10px 12px; border-radius:12px; font-size:15px; line-height:1.5; margin:6px 0; }
+  .coach { background:var(--surface); }
+  .me { background:var(--active); color:#fff; margin-left:auto; }
+  .voice { margin:0 40px; font-size:13px; color:var(--sub); line-height:1.7; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- 1. ラン：走る前 -->
+  <div>
+    <p class="cap">ラン（走る前）</p>
+    <div class="phone">
+      <div class="status"></div>
+      <div class="body pad">
+        <div style="padding:16px 0">
+          <div class="field">ペースランでキロ4:30で行けるところまで走る予定です</div>
+          <div class="policy">1kmごと・4:20–4:40 /km・距離未定</div>
+        </div>
+        <div style="flex:1"></div>
+        <div class="btn" style="height:72px;font-size:20px;margin-bottom:16px">開始</div>
+      </div>
+      <div class="tabs"><div class="on">●</div><div>◎</div><div>≡</div></div>
+    </div>
+  </div>
+
+  <!-- 2. ラン：走っている最中 -->
+  <div>
+    <p class="cap">ラン（走っている最中。普段は見ない）</p>
+    <div class="phone">
+      <div class="status"></div>
+      <div class="body pad" style="justify-content:center">
+        <div class="hero">32:14</div>
+        <div class="metric" style="margin-top:4px">6.84 <span style="font-size:18px">km</span></div>
+        <div style="margin-top:16px"><span class="tag">測位不安定</span></div>
+        <div style="flex:1"></div>
+        <div class="btn2" style="height:72px;margin-bottom:12px">一時停止</div>
+        <div class="btn" style="height:72px;margin-bottom:16px">終了（長押し）</div>
+      </div>
+      <div class="tabs"><div class="on">●</div><div>◎</div><div>≡</div></div>
+    </div>
+    <p class="voice">
+      「大会まで12日。今日は4分30秒で、余裕があるうちは続けましょう」<br>
+      「5キロ。4分31秒。目標どおり」<br>
+      「6キロ。4分44秒。目標より14秒遅い」「ペースが保てなくなってきました。大会前なので今日はここまでにして、残り1キロはゆっくり戻りましょう」
+    </p>
+  </div>
+
+  <!-- 3. 記録 -->
+  <div>
+    <p class="cap">記録</p>
+    <div class="phone">
+      <div class="map">
+        <svg viewBox="0 0 390 300">
+          <path d="M40 250 C 90 200, 120 120, 180 110 S 300 60, 350 90" fill="none" stroke="#A6A6A6" stroke-width="2"/>
+          <path d="M60 270 C 140 240, 200 220, 260 170 S 330 120, 360 150" fill="none" stroke="#A6A6A6" stroke-width="2"/>
+          <path d="M30 200 C 80 180, 150 190, 200 150 S 260 60, 310 40 C 340 30, 360 60, 340 90 C 300 140, 230 170, 180 200 S 80 230, 30 200" fill="none" stroke="#141414" stroke-width="5" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <div class="body pad" style="overflow:auto">
+        <div class="row"><span class="k">12/22 火</span><span>7.82 km</span><span>36:40</span><span>4:41</span></div>
+        <div class="row"><span>12/20 日</span><span>21.10 km</span><span>1:52:03</span><span>5:19</span></div>
+        <div class="row"><span>12/18 金</span><span>10.02 km</span><span>53:11</span><span>5:18</span></div>
+        <div class="row"><span>12/16 水</span><span>12.40 km</span><span>1:00:02</span><span>4:50</span></div>
+        <div class="row"><span>12/13 日</span><span>30.04 km</span><span>2:48:40</span><span>5:37</span></div>
+      </div>
+      <div class="tabs"><div>●</div><div class="on">◎</div><div>≡</div></div>
+    </div>
+  </div>
+
+  <!-- 4. 記録の詳細とチャット -->
+  <div>
+    <p class="cap">記録の詳細（地図の下をスクロール）</p>
+    <div class="phone">
+      <div class="map" style="height:220px">
+        <svg viewBox="0 0 390 220"><path d="M30 160 C 80 140, 150 150, 200 110 S 260 30, 310 20 C 340 15, 360 40, 340 70 C 300 110, 230 130, 180 160 S 80 190, 30 160" fill="none" stroke="#141414" stroke-width="5" stroke-linecap="round"/></svg>
+      </div>
+      <div class="body pad" style="overflow:auto">
+        <div style="padding:12px 0" class="small">ペースランでキロ4:30で行けるところまで</div>
+        <div style="display:flex;gap:24px;padding-bottom:12px"><div><div class="small">距離</div><div style="font-size:21px;font-weight:600">7.82 km</div></div><div><div class="small">時間</div><div style="font-size:21px;font-weight:600">36:40</div></div><div><div class="small">平均</div><div style="font-size:21px;font-weight:600">4:41</div></div></div>
+        <svg viewBox="0 0 350 110" style="width:390px;margin:0 -20px;display:block">
+          <line x1="0" y1="50" x2="390" y2="50" stroke="#686868" stroke-dasharray="4 4"/>
+          <polyline points="0,58 50,48 100,50 150,47 200,51 250,62 290,74 330,98 390,100" fill="none" stroke="#141414" stroke-width="2"/>
+          <circle cx="250" cy="62" r="3" fill="#141414"/><circle cx="290" cy="74" r="3" fill="#141414"/>
+        </svg>
+        <div class="small" style="padding:4px 0 8px">km →</div>
+        <div class="rule"></div>
+        <div style="padding:8px 0">
+          <div class="bubble coach">6キロ過ぎからペースが落ちました。脚がきつかったですか、それとも息ですか？</div>
+          <div class="bubble me">脚。ふくらはぎが少し張ってる</div>
+          <div class="bubble coach">大会まで12日なので、明後日は30分のジョグだけにしましょう。張りが残るようなら休みで。</div>
+        </div>
+        <div class="field" style="min-height:44px;margin-bottom:12px"></div>
+      </div>
+      <div class="tabs"><div>●</div><div class="on">◎</div><div>≡</div></div>
+    </div>
+  </div>
+
+  <!-- 5. 設定 -->
+  <div>
+    <p class="cap">設定</p>
+    <div class="phone">
+      <div class="status"></div>
+      <div class="body pad">
+        <div class="eyebrow" style="padding-top:12px">目標</div>
+        <div class="row" style="display:block"><div class="k">1月3日の湘南国際マラソンでサブ3.5</div><div class="small">進行中</div></div>
+        <div class="row" style="display:block"><div class="k">左膝を痛めやすいので、違和感があったら無理しない</div><div class="small">進行中</div></div>
+        <div class="row" style="display:block"><div>＋</div></div>
+        <div class="row"><span class="small">› 完了　2件</span><span class="small">10/27 ハーフ 1:38:12</span></div>
+        <div class="eyebrow" style="padding-top:20px">読み上げ</div>
+        <div class="row"><span>声</span><span>O-ren（プレミアム）</span></div>
+        <div class="row"><span>速さ</span><span>ふつう</span></div>
+        <div class="eyebrow" style="padding-top:20px">LLM</div>
+        <div class="row"><span>プロバイダー</span><span>Anthropic</span></div>
+        <div class="row"><span>APIキー</span><span>保存済み</span></div>
+        <div class="row"><span>走行中</span><span>claude-haiku-5-5</span></div>
+        <div class="row"><span>走った後</span><span>claude-opus-5-5</span></div>
+      </div>
+      <div class="tabs"><div>●</div><div>◎</div><div class="on">≡</div></div>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>
