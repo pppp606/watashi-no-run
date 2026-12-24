@@ -1,5 +1,6 @@
 import RunCore
 import SwiftUI
+import UIKit
 import WatashiUI
 
 /// ラン：走る前は今日の文章と開始。走っている最中は経過時間・距離と操作だけ（画面は見ない前提）
@@ -63,7 +64,11 @@ private struct PrepView: View {
         .wScreen()
         .onChange(of: model.planText) { _, _ in schedule(delay: 1.5) }
         .onChange(of: focused) { _, f in if !f { schedule(delay: 0) } }
-        .task { await model.refreshPreview() }
+        .task {
+            // 画面確認用の起動引数（-startRun：すぐに走行中の画面にする）
+            if ProcessInfo.processInfo.arguments.contains("-startRun") { model.startRun(); return }
+            await model.refreshPreview()
+        }
     }
 
     private func schedule(delay: Double) {
@@ -85,14 +90,19 @@ private struct RunningView: View {
         VStack(alignment: .leading, spacing: 0) {
             Spacer()
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                Text(RunFormat.duration(session.tracker.elapsed(at: ctx.date)))
+                let t = RunFormat.duration(session.tracker.elapsed(at: ctx.date))
+                Text(t)
                     .font(.system(size: 64, weight: .bold).monospacedDigit())
                     .lineLimit(1).minimumScaleFactor(0.5)
+                    .offset(x: -InkEdge.leading(of: t, size: 64))
             }
+            let km = RunFormat.km(session.tracker.distance)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(RunFormat.km(session.tracker.distance)).font(.system(size: 34, weight: .bold).monospacedDigit())
+                Text(km).font(.system(size: 34, weight: .bold).monospacedDigit())
                 Text("km").font(WFont.item)
             }
+            // インクの端でそろえると小さい距離が左に出て見えるので、文字の大きさの0.3ぶん右へ（単位ごと動かす）
+            .offset(x: -InkEdge.leading(of: km, size: 34) + 34 * 0.3)
             HStack(spacing: WSpace.s) {
                 if session.gpsWeak { WStatusTag("測位不安定", symbol: "location.slash") }
                 if session.isPaused { WStatusTag("一時停止", symbol: "pause", emphasis: .strong) }
@@ -127,5 +137,18 @@ private struct RunningView: View {
                 .padding(.bottom, WSpace.l)
         }
         .wScreen()
+    }
+}
+
+/// 文字の左端は、字の形の左の余白（等幅の数字では「1」が特に大きい）のぶん内側に見える。
+/// 大きさの違う数字を縦に並べるとき、実際に描かれる左端（インクの端）でそろえるために、その余白を測る
+@MainActor
+enum InkEdge {
+    static func leading(of text: String, size: CGFloat, weight: UIFont.Weight = .bold) -> CGFloat {
+        guard let ch = text.first else { return 0 }
+        // 等幅の数字の字形は書体の機能で選ばれるので、行として組んでから描かれる範囲を測る
+        let font = UIFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: String(ch), attributes: [.font: font]))
+        return max(0, CTLineGetImageBounds(line, nil).minX)
     }
 }
