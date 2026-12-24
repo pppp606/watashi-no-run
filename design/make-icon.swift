@@ -12,15 +12,23 @@ ctx.translateBy(x: 0, y: CGFloat(size)); ctx.scaleBy(x: 1, y: -1) // SVG と同�
 ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
 ctx.fill(CGRect(x: 0, y: 0, width: size, height: size))
 
-// ラン：左下から前へ流れ、一度輪を描いて右へ抜ける線
-// M14 88 C 34 90, 52 76, 62 58 C 72 40, 70 20, 54 22 C 36 24, 38 50, 60 60 C 74 67, 90 70, 106 60
+// ラン：腰から下の走る脚。後ろ脚は後ろへ蹴って足首で折れ、前脚は着地へ向かって足首で前へ（交差なし、一筆書き）
+// M14 74 C 15 68, 17 62, 20 57 C 28 62, 38 66, 46 66 C 52 56, 54 42, 60 30
+//        C 68 42, 78 50, 84 60 C 88 68, 82 82, 78 92 C 84 95, 92 95, 100 92
+// 線の外接（14–100 × 30–95）を中央に寄せ、幅・高さが80に収まるよう縮める
+let fit: CGFloat = min(1.2, 80 / 86, 80 / 65)
+let center = (x: CGFloat(57), y: CGFloat(62.5))
 let p = CGMutablePath()
-func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * s, y: y * s) }
-p.move(to: pt(14, 88))
-p.addCurve(to: pt(62, 58), control1: pt(34, 90), control2: pt(52, 76))
-p.addCurve(to: pt(54, 22), control1: pt(72, 40), control2: pt(70, 20))
-p.addCurve(to: pt(60, 60), control1: pt(36, 24), control2: pt(38, 50))
-p.addCurve(to: pt(106, 60), control1: pt(74, 68), control2: pt(90, 70))
+func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+    CGPoint(x: (60 + (x - center.x) * fit) * s, y: (60 + (y - center.y) * fit) * s)
+}
+p.move(to: pt(14, 74))
+p.addCurve(to: pt(20, 57), control1: pt(15, 68), control2: pt(17, 62))
+p.addCurve(to: pt(46, 66), control1: pt(28, 62), control2: pt(38, 66))
+p.addCurve(to: pt(60, 30), control1: pt(52, 56), control2: pt(54, 42))
+p.addCurve(to: pt(84, 60), control1: pt(68, 42), control2: pt(78, 50))
+p.addCurve(to: pt(78, 92), control1: pt(88, 68), control2: pt(82, 82))
+p.addCurve(to: pt(100, 92), control1: pt(84, 95), control2: pt(92, 95))
 
 ctx.addPath(p)
 ctx.setStrokeColor(CGColor(srgbRed: 0x14/255, green: 0x14/255, blue: 0x14/255, alpha: 1))

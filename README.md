@@ -129,7 +129,7 @@ project.yml              XcodeGen の定義
 - 記録：地図上の線（選択・押して選ぶ）、一覧、詳細（数値・ペースの図・ラップ・読み上げたこと）、チャット（コーチが先に聞く、メモの更新、目標の完了の提案）、削除
 - 目標：追加・編集・完了（完了日・結果）・削除
 - 設定：声の選択と試し読み、速さ、LLM
-- アイコン：前へ流れて一度輪を描く線（`swift design/make-icon.swift App/Assets.xcassets/AppIcon.appiconset/AppIcon.png`）
+- アイコン：腰から下の走る脚の線（`swift design/make-icon.swift App/Assets.xcassets/AppIcon.appiconset/AppIcon.png`）
 - ユニットテスト：書式、端末内の解析、距離・ラップ・一時停止・測位不安定、きっかけ（定期・時間・速すぎ・遅すぎ・落ち込み・区切り・予定到達・測位）、読み上げ文、文脈の要約、コーチの入出力（偽の LLM）
 
 ### 実際の LLM で確認（2026-12-22、`LiveCoachTests`）
