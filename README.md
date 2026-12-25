@@ -1,6 +1,6 @@
 # 私のラン
 
-ランニングで私一人が使うための iPhone アプリ（SwiftUI）。走っている間はスマホを見ず、イヤホンの声だけで、目標とこれまでの記録を踏まえたコーチを受ける。「私の〇〇」シリーズの一つ（先行は「私の山」）。要件は `AGENTS.md`、デザインは `watashi-ui.md` と `run-mock.html`、シリーズ共通の指示は `series-instructions.md`。
+ランニングで私一人が使うための iPhone アプリ（SwiftUI）。走っている間はスマホを見ず、イヤホンの声だけで、目標とこれまでの記録を踏まえたコーチを受ける。「私の〇〇」シリーズの一つ（先行は「私の山」）。要件は `AGENTS.md`、デザインは `../watashi-no-kihon/watashi-ui.md` と `run-mock.html`、シリーズ共通の指示は `series-instructions.md`。
 
 ## 画面の方針
 
