@@ -36,6 +36,18 @@ final class FakeLLM: LLMClient, @unchecked Sendable {
         #expect(llm.received[0].messages[0].text.contains("サブ3.5"))
     }
 
+    @Test func landmarksPickedAndChecked() async throws {
+        let llm = FakeLLM([#"{"picks":[{"index":1,"label":"高尾山口駅"},{"index":9,"label":"ない"},{"index":1,"label":"重複"},{"index":0,"label":""}]}"#])
+        let coach = Coach(client: llm, model: "big", runModel: "small")
+        let c = [Coach.LandmarkCandidate(name: "高尾山 男坂・女坂", category: "hiking", near: "いちばん高い所", distance: 80),
+                 Coach.LandmarkCandidate(name: "高尾山口駅 タクシー乗り場", category: "publicTransport", near: "開始地点", distance: 40)]
+        let picks = try await coach.pickLandmarks(c, plan: "高尾山でトレラン")
+        #expect(picks.map(\.index) == [1, 0])
+        #expect(picks.map(\.label) == ["高尾山口駅", "高尾山 男坂・女坂"])
+        #expect(llm.received[0].model == "small")
+        #expect(llm.received[0].messages[0].text.contains("1\t高尾山口駅 タクシー乗り場\tpublicTransport\t開始地点\t40"))
+    }
+
     @Test func commentWithUpdate() async throws {
         let llm = FakeLLM([#"""
         {"say":"今日はここまでにしましょう。残り1kmはゆっくり。","policy_update":{"interval_unit":"distance","interval_value":500,
@@ -178,7 +190,15 @@ struct LiveCoachTests {
         return runs
     }
 
-    struct Scenario { let name: String; let goals: [Goal]; let longRunDaysAgo: Int; let plan: String; let early: Double; let late: Double; let switchAt: Int; let total: Int; let cue: CueKind }
+    struct Scenario {
+        let name: String; let goals: [Goal]; let longRunDaysAgo: Int; let plan: String; let early: Double; let late: Double; let switchAt: Int; let total: Int; let cue: CueKind
+        /// ピッチ（序盤→切り替え後）と、走り始めの天気
+        var cadence: (Double, Double) = (178, 176)
+        var weather: String? = "気温12℃・体感11℃・湿度55%・風2m/s・くもり"
+        var area: String? = nil
+        /// このランで既に話したこと（開始の一言のあとに続ける）
+        var said: [String] = []
+    }
 
     /// 走行中のモデルを変えて比べる。方針は走った後用モデルで1回決め、一言だけを各モデルで2回ずつ聞く
     @Test func compareRunModels() async throws {
@@ -194,13 +214,26 @@ struct LiveCoachTests {
                      longRunDaysAgo: 6, plan: "ペース走でキロ4:20を10km", early: 260, late: 275, switchAt: 1100, total: 1500, cue: .tooSlow),
             Scenario(name: "C 鍛える時期・ジョグで上がりすぎ", goals: [Goal(text: "\(far)のフルマラソンでサブ3.5。今は追い込みの時期")],
                      longRunDaysAgo: 6, plan: "ゆっくりジョグ60分", early: 360, late: 300, switchAt: 1100, total: 1500, cue: .tooFast),
+            // ペースはほぼ一定だが、ピッチが 180 → 166 に落ちている（定期の読み上げ）
+            Scenario(name: "D ジョグ・ピッチが落ちた", goals: [Goal(text: "\(far)のフルマラソンでサブ3.5")],
+                     longRunDaysAgo: 4, plan: "ジョグ10km", early: 340, late: 346, switchAt: 1700, total: 2800, cue: .periodic, cadence: (180, 166)),
+            // 寒い朝のジョグ、1km の定期の読み上げ
+            Scenario(name: "E 寒い朝・ジョグの序盤", goals: [Goal(text: "\(far)のフルマラソンでサブ3.5")],
+                     longRunDaysAgo: 3, plan: "朝ジョグ8km", early: 380, late: 375, switchAt: 200, total: 380, cue: .periodic, cadence: (168, 170),
+                     weather: "気温1℃・体感-3℃・湿度70%・風3m/s・晴れ", area: "世田谷区 砧公園"),
+            // 長いLSDの後半。これまでペースと膝の話ばかりしてきた
+            Scenario(name: "F LSD2時間の後半・同じ話が続いた", goals: [Goal(text: "\(far)のフルマラソンでサブ3.5")],
+                     longRunDaysAgo: 7, plan: "LSDで2時間、キロ6分くらい", early: 360, late: 368, switchAt: 4800, total: 5700, cue: .periodic, cadence: (172, 170),
+                     weather: "気温8℃・体感5℃・湿度45%・風5m/s・晴れ", area: "狛江市 多摩川",
+                     said: ["5.0km 定期：いいペースです。このまま6分前後を保ちましょう", "10.0km 定期：左膝に違和感がなければ、このまま続けましょう", "13.0km 定期：ペースは安定しています。6分くらいで刻みましょう"]),
         ]
         var setups: [(String, LLMClient, String, [String])] = []
         if let k = env["ANTHROPIC_API_KEY"], !k.isEmpty {
             setups.append(("anthropic", AnthropicClient(apiKey: k), AnthropicClient.suggestedModel, ["claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"]))
         }
         if let k = env["OPENAI_API_KEY"], !k.isEmpty {
-            setups.append(("openai", OpenAIClient(apiKey: k), OpenAIClient.suggestedModel, ["gpt-5.4-mini", "gpt-5.4"]))
+            let models = env["OPENAI_RUN_MODELS"].map { $0.split(separator: ",").map(String.init) } ?? ["gpt-5.4-mini", "gpt-5.4"]
+            setups.append(("openai", OpenAIClient(apiKey: k), env["OPENAI_POLICY_MODEL"] ?? OpenAIClient.suggestedModel, models))
         }
         var dumped = false
         let only = env["RUN_MODELS"].map { Set($0.split(separator: ",").map(String.init)) }
@@ -209,17 +242,22 @@ struct LiveCoachTests {
             if runModels.isEmpty { continue }
             for sc in scenarios {
                 let bg = CoachBackground(goals: sc.goals, history: Self.sampleHistory(now: now, longRunDaysAgo: sc.longRunDaysAgo), now: now)
-                let p = try await Coach(client: client, model: big, runModel: big).policy(plan: sc.plan, background: bg)
+                let p = try await Coach(client: client, model: big, runModel: big).policy(plan: sc.plan, background: bg, weather: sc.weather)
                 var tracker = RunTracker(startedAt: now)
                 var lat = 35.6
                 for i in 0..<sc.total {
                     let pace = i < sc.switchAt ? sc.early : sc.late
                     lat += (1000 / pace) / 111_195.0
                     tracker.add(LocationSample(timestamp: now.addingTimeInterval(Double(i)), latitude: lat, longitude: 139.7, horizontalAccuracy: 5, speed: 1000 / pace))
+                    if i % 10 == 0 {
+                        // ピッチは切り替え後に徐々に変わる
+                        let k = i < sc.switchAt ? 0 : min(1, Double(i - sc.switchAt) / 300)
+                        tracker.addCadence(sc.cadence.0 + (sc.cadence.1 - sc.cadence.0) * k, at: now.addingTimeInterval(Double(i)))
+                    }
                 }
                 let at = now.addingTimeInterval(Double(sc.total))
                 let live = CoachContext.live(tracker: tracker, now: at, cue: Cue(kind: sc.cue, distance: tracker.distance, elapsed: Double(sc.total)),
-                                             policy: p, plan: sc.plan, spoken: ["0.0km 開始：" + p.openingLine])
+                                             policy: p, plan: sc.plan, spoken: ["0.0km 開始：" + p.openingLine] + sc.said, weather: sc.weather, area: sc.area)
                 if !dumped, let dir = env["CONTEXT_DUMP"] {
                     try? (bg.text + "\n<run>\n" + live + "\n</run>").write(toFile: dir, atomically: true, encoding: .utf8)
                     dumped = true
@@ -322,5 +360,74 @@ struct LiveCoachTests {
             let c = try await coach.comment(live: live, background: bg)
             print("[\(name)] 坂のジョグ：\(p.summary) → \(c.say) / update: \(c.policyUpdate.map { "\($0.summary) terrain=\($0.terrain?.rawValue ?? "nil")" } ?? "なし")")
         }
+    }
+}
+
+@Suite struct WeatherTests {
+    @Test func parsesOpenMeteo() {
+        let json = #"{"current":{"temperature_2m":2.6,"apparent_temperature":-0.8,"relative_humidity_2m":58,"wind_speed_10m":3.9,"weather_code":0}}"#
+        #expect(WeatherClient.parse(Data(json.utf8)) == "気温3℃・体感-1℃・湿度58%・風4m/s・晴れ")
+        #expect(WeatherClient.parse(Data("{}".utf8)) == nil)
+    }
+}
+
+@Suite struct OpenAIOutputTests {
+    /// 途中の言葉と最終の答えが別のメッセージで来たら、最終の答えだけを読む
+    @Test func readsFinalAnswerOnly() throws {
+        let json = #"{"status":"completed","output":[{"type":"reasoning"},{"type":"message","phase":"commentary","content":[{"type":"output_text","text":"{\"say\":\"下書き\"}"}]},{"type":"message","phase":"final_answer","content":[{"type":"output_text","text":"{\"say\":\"本番\"}"}]}]}"#
+        #expect(try OpenAIClient.extractText(Data(json.utf8)) == #"{"say":"本番"}"#)
+    }
+}
+
+@Suite struct LLMSettingsTests {
+    /// 前の既定（OpenAI・走行中 sonnet）で保存されていたら、一度だけ Anthropic・走行中 opus に寄せる。本人が選んだモデルは変えない
+    @Test func migratesToNewDefaults() throws {
+        let d = try #require(UserDefaults(suiteName: "test.llmSettings.\(UUID())"))
+        LLMSettings(provider: .openAI, modelIDs: [.anthropic: "claude-opus-5-6", .openAI: "gpt-5.4"],
+                    runModelIDs: [.anthropic: "claude-sonnet-5-6", .openAI: "gpt-5.4"]).save(d)
+        let s = LLMSettings.load(d)
+        #expect(s.provider == .anthropic && s.currentRunModel == "claude-opus-5-6" && s.runModelIDs[.openAI] == "gpt-5.4")
+        // 寄せたあとに本人が変えたものは、次に読んでも変わらない
+        var mine = s; mine.provider = .openAI; mine.save(d)
+        #expect(LLMSettings.load(d).provider == .openAI)
+        // 新しく入れたときの既定
+        let fresh = try #require(UserDefaults(suiteName: "test.llmSettings.\(UUID())"))
+        #expect(LLMSettings.load(fresh).provider == .anthropic && LLMSettings.load(fresh).currentRunModel == "claude-opus-5-6")
+    }
+}
+
+@Suite struct SeriesTests {
+    /// 共有の名前は LLMProvider.keychainKey と同じ（私のAPI が保存した名前をそのまま読める）
+    @Test func keyNamesMatchSeries() {
+        #expect(LLMProvider.anthropic.keychainKey == SeriesShared.keyAccount("anthropic"))
+        #expect(LLMProvider.openAI.keychainKey == SeriesShared.keyAccount("openAI"))
+    }
+
+    /// 上限に達していたら LLM を呼ばない
+    @Test func budgetBlocksCalls() async {
+        let fake = FakeLLM([#"{"say":"x"}"#])
+        let blocked = BudgetedLLMClient(fake, isOver: { true })
+        await #expect(throws: LLMError.overBudget) {
+            _ = try await blocked.structuredJSON(system: "", messages: [], schemaName: "x", schema: [:], model: "m", maxTokens: 10, timeout: 5)
+        }
+        #expect(fake.received.isEmpty)
+        let open = BudgetedLLMClient(fake, isOver: { false })
+        _ = try? await open.structuredJSON(system: "", messages: [], schemaName: "x", schema: [:], model: "m", maxTokens: 10, timeout: 5)
+        #expect(fake.received.count == 1)
+    }
+
+    /// 呼び出しのたびに sink へ渡す（記録を集めるテスト用の enabled とは別）
+    @Test func usageSink() throws {
+        let box = UsageBox()
+        LLMUsageLog.shared.sink = { box.add($0) }
+        defer { LLMUsageLog.shared.sink = nil }
+        let json = #"{"model":"claude-opus-5-6","usage":{"input_tokens":10,"cache_read_input_tokens":5,"cache_creation_input_tokens":2,"output_tokens":3},"content":[{"type":"text","text":"{}"}]}"#
+        _ = try AnthropicClient.extractText(Data(json.utf8))
+        #expect(box.items.first?.input == 17 && box.items.first?.cachedInput == 5 && box.items.first?.cacheWrite == 2)
+    }
+
+    final class UsageBox: @unchecked Sendable {
+        var items: [LLMUsage] = []
+        func add(_ u: LLMUsage) { items.append(u) }
     }
 }

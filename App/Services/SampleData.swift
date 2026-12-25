@@ -32,6 +32,24 @@ enum SampleData {
         }
     }
 
+    /// 曲がりくねった周回コース。向きをゆっくり一回りさせながら揺らし、丘を足す（10mごとに先に作っておく）
+    static func winding(start: (Double, Double), length: Double, hills: [(at: Double, height: Double, width: Double)]) -> Route {
+        var pts: [(lat: Double, lon: Double, alt: Double)] = []
+        var lat = start.0, lon = start.1
+        let mLon = 111_195 * cos(start.0 * .pi / 180)
+        var d = 0.0
+        while d <= length + 10 {
+            let f = d / length
+            let heading = 2 * .pi * f + 0.9 * sin(2 * .pi * f * 5 + 0.7) + 0.5 * sin(2 * .pi * f * 13)
+            let alt = hills.map { h in h.height * exp(-pow((d - h.at) / h.width, 2)) }.reduce(0, +)
+            pts.append((lat, lon, alt))
+            lat += 10 * cos(heading) / 111_195
+            lon += 10 * sin(heading) / mLon
+            d += 10
+        }
+        return Route { d in pts[min(pts.count - 1, max(0, Int(d / 10)))] }
+    }
+
     struct Spec {
         let daysAgo: Double
         let hour: Double
@@ -54,9 +72,15 @@ enum SampleData {
         let kokyo = loop(center: (35.6852, 139.7528), radius: 795, hill: 12)       // 1周 約5km
         let yoyogi = loop(center: (35.6717, 139.6949), radius: 330, hill: 4)        // 1周 約2km
         let sumida = outAndBack(from: (35.7125, 139.8000), to: (35.6790, 139.7905), wiggle: 40, climb: 0)
+        let hills = winding(start: (35.6080, 139.4300), length: 16_000,
+                            hills: [(2_500, 70, 900), (6_500, 135, 1_300), (11_000, 95, 1_000), (14_000, 40, 600)])
         let takao = outAndBack(from: (35.6325, 139.2700), to: (35.6251, 139.2437), wiggle: 30, climb: 420)
 
         let specs: [Spec] = [
+            Spec(daysAgo: 0.4, hour: 7, route: hills, distance: 16_000, pace: { d in 330 + 25 * sin(d / 16_000 * .pi * 8) },
+                 plan: "丘陵のアップダウンを16kmジョグ", note: "2つ目の長い登りで脚が重かった",
+                 coach: [(0, .start, "今日はアップダウンのあるジョグです。登りはペースを気にせず、呼吸を一定に。"),
+                         (6.5, .periodic, "長い登りでしたね。下りは脚を使いすぎず、力を抜いていきましょう。")]),
             Spec(daysAgo: 1, hour: 6.5, route: kokyo, distance: 10_050, pace: { d in d < 9000 ? 270 - d / 9000 * 2 : 263 },
                  plan: "ペース走でキロ4:30を10km", note: "最後まで余裕があった。息は8割くらい",
                  coach: [(0, .start, "鍛える時期のペース走です。4分30秒を10キロ、入りは落ち着いていきましょう。"),
@@ -169,6 +193,17 @@ enum SampleData {
             let half = model.addGoal("ハーフで1時間38分を切る")
             model.complete(half, result: "1:39:20。15km以降に失速", at: now.addingTimeInterval(-30 * 86400))
         }
+        model.reload()
+    }
+
+    /// デモの記録をすべて消し、デモの目標（文章が一致するもの）も消す。本人が足した目標は残す。起動引数 -clearSample
+    @MainActor static func clear(from model: AppModel) {
+        for r in model.runs { model.context.delete(r) }
+        let demo = ["左膝を痛めやすいので、違和感があったら無理しない", "ハーフで1時間38分を切る"]
+        for g in model.goals where demo.contains(g.text) || g.text.hasSuffix("のフルマラソンでサブ3.5。今は追い込みの時期") {
+            model.context.delete(g)
+        }
+        try? model.context.save()
         model.reload()
     }
 }

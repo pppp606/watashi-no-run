@@ -41,6 +41,8 @@ final class RunRecord {
     /// 振り返りのメモ（チャットからコーチが更新）。次回からの文脈に使う
     var note: String
     var finished: Bool
+    /// 図に添える目印（一度選んだら保存して、開くたびに探し直さない）
+    var landmarksData: Data = Data()
 
     init(id: UUID = UUID(), startedAt: Date, plan: String, policy: RunPolicy) {
         self.id = id
@@ -69,6 +71,20 @@ final class RunRecord {
     @Transient private var cadenceCache: [CadenceSample]?
     @Transient private var spokenCache: [SpokenEntry]?
     @Transient private var chatCache: [ChatEntry]?
+
+    /// 目印の保存形式。選び方を変えたら version を上げ、古い形式は選び直す
+    private struct SavedLandmarks: Codable { var version: Int; var items: [Landmark] }
+    static let landmarksVersion = 2
+
+    /// nil はまだ選んでいない（または選び方が変わった）
+    var landmarks: [Landmark]? {
+        get {
+            guard !landmarksData.isEmpty, let s = try? JSONDecoder().decode(SavedLandmarks.self, from: landmarksData),
+                  s.version == Self.landmarksVersion else { return nil }
+            return s.items
+        }
+        set { landmarksData = newValue.flatMap { try? JSONEncoder().encode(SavedLandmarks(version: Self.landmarksVersion, items: $0)) } ?? Data() }
+    }
 
     var policy: RunPolicy {
         get { if let c = policyCache { return c }; let v = Self.decode(policyData, RunPolicy.default); policyCache = v; return v }

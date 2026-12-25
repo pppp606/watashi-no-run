@@ -63,7 +63,10 @@ struct LogView: View {
         }
         .onAppear {
             // 画面確認用の起動引数（-selectFirst）
-            if selection == nil, ProcessInfo.processInfo.arguments.contains("-selectFirst") { selection = finished.first?.id }
+            let a = ProcessInfo.processInfo.arguments
+            if selection == nil, a.contains("-selectFirst") { selection = finished.first?.id }
+            // -selectIndex n：n番目（0から）のランを開く
+            if selection == nil, let i = a.firstIndex(of: "-selectIndex"), i + 1 < a.count, let n = Int(a[i + 1]), n < finished.count { selection = finished[n].id }
         }
     }
 
@@ -115,7 +118,7 @@ struct LogView: View {
     private func detail(_ r: RunRecord) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                RunLinesMap(runs: [r], selection: r.id, interactive: false)
+                LineFigure(model: model, run: r)
                     .frame(height: 300)
                     .wBleed()
                 RunDetailView(model: model, run: r)
@@ -138,5 +141,22 @@ extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
 
     public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         viewControllers.count > 1
+    }
+}
+
+/// 立体の線に、目印を後から読み込んで足す
+private struct LineFigure: View {
+    let model: AppModel
+    let run: RunRecord
+    @State private var marks: [Landmark] = []
+
+    var body: some View {
+        RunLine3D(track: run.track, landmarks: marks)
+            .task(id: run.id) {
+                marks = run.landmarks ?? []
+                if run.landmarks == nil {
+                    marks = await LandmarkService.landmarks(for: run, coach: model.coach) { try? model.context.save() }
+                }
+            }
     }
 }

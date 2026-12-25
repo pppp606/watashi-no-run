@@ -122,9 +122,10 @@ struct SettingsView: View {
         WSection(showsRule: false) {
             VStack(alignment: .leading, spacing: 4) {
                 WEyebrow("出典")
-                WFineText("地図：Apple マップ")
+                WFineText("目印：Apple マップ")
+                WFineText("天気：Open-Meteo（CC BY 4.0）")
                 WFineText("読み上げ：iOS の音声")
-                WFineText("コーチ：\(model.llmSettings.provider.label) API")
+                WFineText("コーチ：\(model.llmSettings.provider.label) API（キーは私のAPI）")
             }
         }
     }
@@ -235,8 +236,6 @@ private struct VoiceSection: View {
 /// LLM：プロバイダー、APIキー、モデルID（走った後・走行中）、接続テスト
 private struct LLMSection: View {
     @Bindable var model: AppModel
-    @State private var keyInput = ""
-    @State private var showKey = false
     @State private var storedKeyExists = false
     @State private var message: String?
     @State private var testing = false
@@ -252,24 +251,7 @@ private struct LLMSection: View {
                     model.llmSettings.provider = $0
                     load()
                 }), accessibilityLabel: "プロバイダー")
-                WField("APIキー") {
-                    HStack {
-                        Group {
-                            if showKey { TextField(storedKeyExists ? "保存済み" : "", text: $keyInput) }
-                            else { SecureField(storedKeyExists ? "保存済み" : "", text: $keyInput) }
-                        }
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .textContentType(.password)
-                        Button { showKey.toggle() } label: { Image(systemName: showKey ? "eye.slash" : "eye") }
-                            .accessibilityLabel(showKey ? "APIキーを隠す" : "APIキーを表示")
-                            .frame(width: WSpace.tap, height: 30)
-                    }
-                }
-                HStack(spacing: WSpace.s) {
-                    Button("保存") { saveKey() }.buttonStyle(.wPrimary).disabled(keyInput.isEmpty)
-                    Button("削除", role: .destructive) { deleteKey() }.buttonStyle(.wSecondary).disabled(!storedKeyExists)
-                }
+                if !storedKeyExists { WStatusTag("キーなし", symbol: "key") }
                 WField("走った後") {
                     TextField("", text: $modelInput)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -311,7 +293,6 @@ private struct LLMSection: View {
     private func load() {
         let p = model.llmSettings.provider
         storedKeyExists = ((try? model.secrets.read(p.keychainKey)) ?? nil)?.isEmpty == false
-        keyInput = ""
         modelInput = model.llmSettings.modelIDs[p] ?? ""
         runModelInput = model.llmSettings.runModelIDs[p] ?? ""
         models = []
@@ -324,24 +305,7 @@ private struct LLMSection: View {
         if model.llmSettings.runModelIDs[p] != runModelInput { model.llmSettings.runModelIDs[p] = runModelInput }
     }
 
-    private func saveKey() {
-        do {
-            try model.secrets.write(model.llmSettings.provider.keychainKey, value: keyInput.trimmingCharacters(in: .whitespacesAndNewlines))
-            keyInput = ""
-            storedKeyExists = true
-            model.invalidateCoach()
-            message = "保存しました"
-        } catch { message = error.localizedDescription }
-    }
 
-    private func deleteKey() {
-        do {
-            try model.secrets.delete(model.llmSettings.provider.keychainKey)
-            storedKeyExists = false
-            model.invalidateCoach()
-            message = "削除しました"
-        } catch { message = error.localizedDescription }
-    }
 
     private func test() async {
         testing = true

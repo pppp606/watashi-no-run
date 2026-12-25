@@ -84,10 +84,13 @@ final class CadenceService {
     func stop() { pedometer.stopUpdates() }
 }
 
-/// 走る前でも地図に現在地を出すため、位置の許可だけを先に求める
+/// 走りに出る前に、位置の許可だけを先に求める
 @MainActor
 enum LocationPermission {
     private static let manager = CLLocationManager()
+    /// 最後に分かっている位置（天気を取るのに使う。走る前でも許可があれば入っている）
+    static var lastLocation: CLLocation? { manager.location }
+
     static func request() {
         if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
     }

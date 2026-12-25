@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import Observation
 import RunCore
@@ -26,6 +27,11 @@ final class RunSession {
     @ObservationIgnored private let background: CoachBackground
     @ObservationIgnored private let context: ModelContext
     @ObservationIgnored private var timer: Timer?
+    /// 走り始めの天気（コーチに渡す）
+    @ObservationIgnored var weather: String?
+    /// いま走っている地区の名前（1kmごとに逆ジオコーディングで取り直す。コーチに渡す）
+    @ObservationIgnored private var area: String?
+    @ObservationIgnored private var areaCheckedAt: Double = -1000
     @ObservationIgnored private var lastSave = Date()
     @ObservationIgnored private var commentInFlight = false
     /// 走り始めてから LLM の読み上げ方が届くのを待っている
@@ -130,7 +136,19 @@ final class RunSession {
     private func handle(sample: LocationSample) {
         guard !isFinished else { return }
         tracker.add(sample)
+        refreshArea(sample)
         evaluate(now: sample.timestamp)
+    }
+
+    private func refreshArea(_ sample: LocationSample) {
+        guard sample.horizontalAccuracy > 0, sample.horizontalAccuracy < 50, tracker.distance - areaCheckedAt >= 1000 else { return }
+        areaCheckedAt = tracker.distance
+        let loc = CLLocation(latitude: sample.latitude, longitude: sample.longitude)
+        Task {
+            guard let p = try? await CLGeocoder().reverseGeocodeLocation(loc, preferredLocale: Locale(identifier: "ja_JP")).first else { return }
+            let parts = [p.locality, p.subLocality].compactMap { $0 } + (p.areasOfInterest?.prefix(1).map { $0 } ?? [])
+            await MainActor.run { if !parts.isEmpty { self.area = parts.joined(separator: " ") } }
+        }
     }
 
     private func handleAltitude(_ m: Double) {
@@ -188,7 +206,7 @@ final class RunSession {
 
     private func liveText(cue: Cue?, now: Date) -> String {
         CoachContext.live(tracker: tracker, now: now, cue: cue, policy: policy, plan: plan,
-                          spoken: spoken.map { "\(RunFormat.km($0.d))km \($0.kind.label)：\($0.text)" })
+                          spoken: spoken.map { "\(RunFormat.km($0.d))km \($0.kind.label)：\($0.text)" }, weather: weather, area: area)
     }
 
     private func setPolicy(_ p: RunPolicy) {

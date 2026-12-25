@@ -7,7 +7,8 @@ import SwiftData
 @MainActor @Observable
 final class AppModel {
     let context: ModelContext
-    let secrets: SecretStore = KeychainStore()
+    /// API キーはシリーズ共有のキーチェーン（私のAPI が管理）から読む。前の版でこのアプリに保存したキーは共有の場所へ写す
+    let secrets: SecretStore = SeriesSecretStore()
     let speech = SpeechService()
 
     var llmSettings: LLMSettings { didSet { llmSettings.save(); invalidateCoach() } }
@@ -43,6 +44,24 @@ final class AppModel {
         speech.rate = speechRate
         closeUnfinished()
         reload()
+        // LLM を呼ぶたびに、シリーズ共有の利用の記録へ書く（私のAPI が使用額を集計する）
+        LLMUsageLog.shared.sink = { u in
+            SeriesUsageLog.append(SeriesUsage(at: Date(), app: "私のラン", model: u.model, input: u.input,
+                                              cacheRead: u.cachedInput, cacheWrite: u.cacheWrite, output: u.output))
+        }
+        #if DEBUG
+        // 開発用：シミュレータの起動時に環境変数で渡したキーをキーチェーンへ入れる（ソースや設定ファイルには置かない）
+        for p in LLMProvider.allCases {
+            let env = p == .openAI ? "DEV_OPENAI_API_KEY" : "DEV_ANTHROPIC_API_KEY"
+            if let k = ProcessInfo.processInfo.environment[env], !k.isEmpty {
+                do { try secrets.write(p.keychainKey, value: k) } catch { print("[キー] 保存できません:", error) }
+            }
+        }
+        if ProcessInfo.processInfo.arguments.contains("-resetLandmarks") {
+            for r in runs { r.landmarksData = Data() }
+            try? context.save()
+        }
+        #endif
         _ = coach
         SpeechService.preloadVoices()
     }
@@ -93,6 +112,21 @@ final class AppModel {
                         now: now)
     }
 
+    // MARK: 天気
+
+    /// 走り始めの天気（コーチに渡す）。30分は取り直さない
+    private(set) var weather: String?
+    @ObservationIgnored private var weatherAt: Date?
+
+    func refreshWeather() async {
+        if let at = weatherAt, Date().timeIntervalSince(at) < 1800 { return }
+        guard let loc = LocationPermission.lastLocation else { return }
+        if let w = try? await WeatherClient().current(latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude) {
+            weather = w
+            weatherAt = Date()
+        }
+    }
+
     // MARK: 走る前
 
     /// 文章から読み上げ方を決める（LLM、使えなければ端末内）
@@ -105,8 +139,9 @@ final class AppModel {
         guard let coach else { previewError = "LLMなし"; return }
         previewing = true
         defer { previewing = false }
+        await refreshWeather()
         do {
-            let p = try await coach.policy(plan: text, background: background(), timeout: 25)
+            let p = try await coach.policy(plan: text, background: background(), weather: weather, timeout: 25)
             // 待っている間に文章が変わっていたら捨てる
             if previewText == text { preview = p }
         } catch {
@@ -121,13 +156,20 @@ final class AppModel {
         let policy = ready ?? PolicyFallback.policy(from: text)
         let s = RunSession(plan: text, policy: policy, policyIsFinal: ready?.source == .llm, coach: coach,
                            background: background(), speech: speech, context: context)
+        s.weather = weather
         session = s
         s.start()
+        if weather == nil { Task { await refreshWeather(); s.weather = weather } }
     }
 
     func finishRun() {
         guard let s = session else { return }
         s.finish()
+        // 記録になった時点で目印を選んで保存しておく（開いたときに待たせない）
+        let record = s.record
+        if record.finished, record.modelContext != nil {
+            Task { _ = await LandmarkService.landmarks(for: record, coach: coach) { [context] in try? context.save() } }
+        }
         session = nil
         planText = ""
         previewText = nil

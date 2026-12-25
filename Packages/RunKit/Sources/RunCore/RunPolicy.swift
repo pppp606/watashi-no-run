@@ -67,21 +67,21 @@ public struct RunPolicy: Codable, Sendable, Equatable {
     public static let timeIntervals: ClosedRange<Double> = 60...1800
     public static let paceRange: ClosedRange<Double> = 150...720
 
-    /// 走行中にコーチが返した更新を受け入れる。読み上げを今より細かくはしない（ダウン中に200mごとに話し続けるのを防ぐ）
+    /// 走行中にコーチが返した更新を受け入れる。読み上げの間隔は次のように扱う：
+    /// - 抑える方向の更新（目標ペースも遅すぎの境もない＝ダウンやジョグ）では、今より細かくしない
+    /// - 押している最中（目標か遅すぎの境がある）なら、終盤の一押しのために細かくしてよいが、今の半分まで・最短500m（時間なら2分）
+    /// - 単位は変えずに今の単位のまま（距離と時間を行き来すると数え方がずれる）。長くするのはそのまま受け入れる
     public func acceptingUpdate(_ new: RunPolicy) -> RunPolicy {
         var p = new.sanitized()
-        let shorter: Bool
-        if p.intervalUnit == intervalUnit {
-            shorter = p.intervalValue < intervalValue
-        } else {
-            // 単位が変わるときは 1km ≒ 5分 として比べる
-            let a = p.intervalUnit == .distance ? p.intervalValue * 0.3 : p.intervalValue
-            let b = intervalUnit == .distance ? intervalValue * 0.3 : intervalValue
-            shorter = a < b
-        }
-        if shorter {
+        // 新しい間隔を今の単位に直して比べる（1km ≒ 5分）
+        let asCurrent = p.intervalUnit == intervalUnit ? p.intervalValue
+            : (intervalUnit == .distance ? p.intervalValue / 0.3 : p.intervalValue * 0.3)
+        if asCurrent < intervalValue {
+            let pushing = p.targetPace != nil || p.slowBound != nil
+            let floor = max(intervalValue / 2, intervalUnit == .distance ? 500 : 120)
+            let step: Double = intervalUnit == .distance ? 100 : 10
             p.intervalUnit = intervalUnit
-            p.intervalValue = intervalValue
+            p.intervalValue = pushing ? min(intervalValue, (max(asCurrent, floor) / step).rounded() * step) : intervalValue
         }
         if p.openingLine.isEmpty { p.openingLine = openingLine }
         if p.terrain == nil { p.terrain = terrain }

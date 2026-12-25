@@ -342,16 +342,36 @@ func variableRun(start: Date, legs: [(seconds: Int, pace: Double)], accuracy: Do
 }
 
 @Suite struct PolicyUpdateTests {
-    @Test func updateDoesNotShortenInterval() {
+    @Test func updateDoesNotShortenIntervalWhenEasing() {
         let cur = RunPolicy(intervalUnit: .distance, intervalValue: 1000, targetPace: 270, fastBound: 260, slowBound: 280, openingLine: "開始")
+        // ダウン（目標も遅すぎの境もない）では細かくしない
         let down = cur.acceptingUpdate(RunPolicy(intervalUnit: .distance, intervalValue: 200, fastBound: 330))
         #expect(down.intervalValue == 1000 && down.targetPace == nil && down.fastBound == 330 && down.openingLine == "開始")
         let longer = cur.acceptingUpdate(RunPolicy(intervalUnit: .distance, intervalValue: 2000))
         #expect(longer.intervalValue == 2000)
-        let toTime = cur.acceptingUpdate(RunPolicy(intervalUnit: .time, intervalValue: 60))
-        #expect(toTime.intervalUnit == .distance && toTime.intervalValue == 1000)
         let toLongTime = cur.acceptingUpdate(RunPolicy(intervalUnit: .time, intervalValue: 600))
         #expect(toLongTime.intervalUnit == .time && toLongTime.intervalValue == 600)
+    }
+
+    /// 押している最中は終盤の一押しのために細かくしてよい。ただし今の半分まで・最短500m（時間は2分）
+    @Test func pushMayShortenWithinLimits() {
+        let cur = RunPolicy(intervalUnit: .distance, intervalValue: 1000, targetPace: 270, fastBound: 260, slowBound: 280)
+        let push200 = cur.acceptingUpdate(RunPolicy(intervalUnit: .distance, intervalValue: 200, targetPace: 270, fastBound: 260, slowBound: 280))
+        #expect(push200.intervalValue == 500)
+        let push700 = cur.acceptingUpdate(RunPolicy(intervalUnit: .distance, intervalValue: 700, targetPace: 270))
+        #expect(push700.intervalValue == 700)
+        // 時間の60秒に変えようとしても、今の単位（距離）のまま半分まで
+        let toTime = cur.acceptingUpdate(RunPolicy(intervalUnit: .time, intervalValue: 60, targetPace: 270))
+        #expect(toTime.intervalUnit == .distance && toTime.intervalValue == 500)
+        // 2km ごとなら半分の1km まで
+        let cur2 = RunPolicy(intervalUnit: .distance, intervalValue: 2000, targetPace: 300)
+        #expect(cur2.acceptingUpdate(RunPolicy(intervalUnit: .distance, intervalValue: 200, targetPace: 300)).intervalValue == 1000)
+        // 時間ごと：10分 → 最短5分
+        let curT = RunPolicy(intervalUnit: .time, intervalValue: 600, slowBound: 360)
+        #expect(curT.acceptingUpdate(RunPolicy(intervalUnit: .time, intervalValue: 60, slowBound: 360)).intervalValue == 300)
+        // 500m ごとからはそれ以上細かくしない
+        let cur5 = RunPolicy(intervalUnit: .distance, intervalValue: 500, targetPace: 270)
+        #expect(cur5.acceptingUpdate(RunPolicy(intervalUnit: .distance, intervalValue: 200, targetPace: 270)).intervalValue == 500)
     }
 }
 
@@ -404,5 +424,64 @@ func variableRun(start: Date, legs: [(seconds: Int, pace: Double)], accuracy: Do
         let d = RunDigest.make(date: Date(), track: track, distance: 10_000, seconds: track.last!.t, plan: "", note: "")
         #expect(abs((d.firstHalfPace ?? 0) - 300) < 1)
         #expect(abs((d.secondHalfPace ?? 0) - 330) < 1)
+    }
+}
+
+@Suite struct TrackShapeTests {
+    /// 北へ1km、東西に±5mの揺れ → 揺れは落ちて両端だけ残る
+    @Test func dropsJitterOnStraight() {
+        let pts = (0...200).map { i in
+            TrackShape.Point(lat: 35.0 + Double(i) * 5 / 111_320, lon: 139.0 + (i % 2 == 0 ? 5.0 : -5.0) / 91_000)
+        }
+        let out = TrackShape.simplify(pts, tolerance: 25, smoothing: 0)
+        #expect(out.count == 2)
+        #expect(out.first == pts.first)
+        #expect(out.last == pts.last)
+    }
+
+    /// L字の角は残る。なめらかにしても両端は動かない
+    @Test func keepsCornerAndEnds() {
+        var pts: [TrackShape.Point] = []
+        for i in 0...100 { pts.append(.init(lat: 35.0 + Double(i) * 5 / 111_320, lon: 139.0)) }
+        for i in 1...100 { pts.append(.init(lat: pts[100].lat, lon: 139.0 + Double(i) * 5 / 91_000)) }
+        let raw = TrackShape.simplify(pts, tolerance: 25, smoothing: 0)
+        #expect(raw.count == 3)
+        let smooth = TrackShape.simplify(pts, tolerance: 25, smoothing: 2)
+        #expect(smooth.first == pts.first)
+        #expect(smooth.last == pts.last)
+        #expect(smooth.count > raw.count)
+    }
+}
+
+@Suite struct TrackKeyPointsTests {
+    /// 北へ1km → 東へ1km（L字）。高い所は角の手前。開始・高い所・角が互いに離れて返る
+    @Test func findsHighestTurnAndStart() {
+        var t: [TrackPoint] = []
+        var d = 0.0
+        for i in 0...100 {
+            let alt = 50 * sin(Double(i) / 100 * .pi)   // 北へ行く途中に山
+            t.append(TrackPoint(lat: 35.0 + Double(i) * 10 / 111_320, lon: 139.0, t: d / 3, d: d, seg: 0, alt: alt))
+            d += 10
+        }
+        for i in 1...100 {
+            t.append(TrackPoint(lat: t[100].lat, lon: 139.0 + Double(i) * 10 / 91_200, t: d / 3, d: d, seg: 0, alt: 0))
+            d += 10
+        }
+        let k = TrackKeyPoints.find(t, spacing: 300)
+        #expect(k.first?.kind == .highest)
+        #expect(k.contains { $0.kind == .farthest })
+        #expect(k.contains { $0.kind == .turn && abs($0.lat - t[100].lat) < 0.0005 && abs($0.lon - 139.0) < 0.0005 })
+        #expect(k.contains { $0.kind == .start })
+    }
+
+    /// 平らでまっすぐ1km：高い所も曲がり角もない。折り返し（終わり）、開始、途中の点で、互いに250m以上離れる
+    @Test func flatStraightFarthestStartAlong() {
+        let t = (0...100).map { i in TrackPoint(lat: 35.0 + Double(i) * 10 / 111_320, lon: 139.0, t: Double(i), d: Double(i) * 10, seg: 0, alt: 0) }
+        let k = TrackKeyPoints.find(t)
+        #expect(k.first?.kind == .farthest)
+        #expect(k.contains { $0.kind == .start })
+        #expect(k.contains { $0.kind == .along })
+        #expect(!k.contains { $0.kind == .highest || $0.kind == .turn })
+        for a in k { for b in k where a != b { #expect(Geo.distance(a.lat, a.lon, b.lat, b.lon) >= 250) } }
     }
 }

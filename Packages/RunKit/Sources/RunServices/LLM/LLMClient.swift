@@ -27,6 +27,7 @@ public enum LLMError: Error, LocalizedError, Equatable {
     case refused(String?)
     case truncated
     case invalidResponse(String)
+    case overBudget
 
     public var errorDescription: String? {
         switch self {
@@ -43,6 +44,7 @@ public enum LLMError: Error, LocalizedError, Equatable {
         case .refused(let m): "応答を拒否されました" + (m.map { ": \($0)" } ?? "")
         case .truncated: "応答が途中で切れました"
         case .invalidResponse(let m): "応答を読み取れません: \(m)"
+        case .overBudget: "今月の上限に達しています"
         }
     }
 }
@@ -59,7 +61,7 @@ public struct LLMMessage: Sendable, Equatable {
     public var fullText: String { cachedPrefix.map { $0 + "\n" + text } ?? text }
 }
 
-/// 1回の呼び出しで使ったトークン数（テストで費用を見積もるため。端末では使わない）
+/// 1回の呼び出しで使ったトークン数。端末ではシリーズ共有の利用の記録（私のAPI が集計）へ書き、テストでは費用の見積もりに使う
 public struct LLMUsage: Sendable {
     public var model: String
     public var input: Int
@@ -73,7 +75,13 @@ public final class LLMUsageLog: @unchecked Sendable {
     private let lock = NSLock()
     private var items: [LLMUsage] = []
     public var enabled = false
-    func add(_ u: LLMUsage) { guard enabled else { return }; lock.lock(); items.append(u); lock.unlock() }
+    /// 呼び出しのたびに渡す先（アプリが起動時に、シリーズ共有の記録へ書く関数を入れる）
+    public var sink: (@Sendable (LLMUsage) -> Void)?
+    func add(_ u: LLMUsage) {
+        sink?(u)
+        guard enabled else { return }
+        lock.lock(); items.append(u); lock.unlock()
+    }
     public func drain() -> [LLMUsage] { lock.lock(); defer { items = []; lock.unlock() }; return items }
 }
 
@@ -144,7 +152,7 @@ public struct AnthropicClient: LLMClient {
     public static let apiVersion = "2026-10-21"
     /// 既定の候補（設定で変更可能。存在確認はモデル一覧で行う）
     public static let suggestedModel = "claude-opus-5-6"
-    public static let suggestedRunModel = "claude-sonnet-5-6"
+    public static let suggestedRunModel = "claude-opus-5-6"
 
     public init(apiKey: String, http: HTTPClient = URLSessionHTTPClient()) {
         self.apiKey = apiKey
@@ -290,8 +298,11 @@ public struct OpenAIClient: LLMClient {
         }
         if obj["status"] as? String == "incomplete" { throw LLMError.truncated }
         let output = obj["output"] as? [[String: Any]] ?? []
+        // 新しいモデルは途中の言葉（phase: commentary）と最終の答え（final_answer）を別のメッセージで返すことがある。最終の答えだけを読む
+        let messages = output.filter { $0["type"] as? String == "message" }
+        let finals = messages.filter { $0["phase"] as? String == "final_answer" }
         var text = ""
-        for item in output where item["type"] as? String == "message" {
+        for item in (finals.isEmpty ? messages.suffix(1) : finals.suffix(1)) {
             for c in item["content"] as? [[String: Any]] ?? [] {
                 if c["type"] as? String == "refusal" { throw LLMError.refused(c["refusal"] as? String) }
                 if c["type"] as? String == "output_text", let t = c["text"] as? String { text += t }
@@ -310,7 +321,7 @@ public struct LLMSettings: Codable, Hashable, Sendable {
     /// 走行中のコーチに使う速いモデル
     public var runModelIDs: [LLMProvider: String]
 
-    public init(provider: LLMProvider = .openAI,
+    public init(provider: LLMProvider = .anthropic,
                 modelIDs: [LLMProvider: String] = [.anthropic: AnthropicClient.suggestedModel, .openAI: OpenAIClient.suggestedModel],
                 runModelIDs: [LLMProvider: String] = [.anthropic: AnthropicClient.suggestedRunModel, .openAI: OpenAIClient.suggestedRunModel]) {
         self.provider = provider
@@ -323,8 +334,23 @@ public struct LLMSettings: Codable, Hashable, Sendable {
 
     static let defaultsKey = "llmSettings.run.v1"
 
+    /// 既定を変えたときに、保存済みの設定を一度だけ新しい既定へ寄せるための版
+    static let defaultsVersionKey = "llmSettings.run.defaultsVersion"
+    static let defaultsVersion = 2
+
     public static func load(_ defaults: UserDefaults = .standard) -> LLMSettings {
-        guard let d = defaults.data(forKey: defaultsKey), let s = try? JSONDecoder().decode(LLMSettings.self, from: d) else { return LLMSettings() }
+        guard let d = defaults.data(forKey: defaultsKey), var s = try? JSONDecoder().decode(LLMSettings.self, from: d) else {
+            defaults.set(defaultsVersion, forKey: defaultsVersionKey)
+            return LLMSettings()
+        }
+        // 版2（2026-12-25）：既定を Anthropic・走行中 claude-opus-5-6 に変えた。前の既定のままのものだけ寄せる
+        if defaults.integer(forKey: defaultsVersionKey) < 2 {
+            if s.provider == .openAI { s.provider = .anthropic }
+            if s.runModelIDs[.anthropic] == "claude-sonnet-5-6" || s.runModelIDs[.anthropic] == nil { s.runModelIDs[.anthropic] = AnthropicClient.suggestedRunModel }
+            if s.modelIDs[.anthropic] == nil { s.modelIDs[.anthropic] = AnthropicClient.suggestedModel }
+            s.save(defaults)
+            defaults.set(defaultsVersion, forKey: defaultsVersionKey)
+        }
         return s
     }
 
@@ -337,8 +363,8 @@ public enum LLMFactory {
     public static func client(for provider: LLMProvider, secrets: SecretStore, http: HTTPClient = URLSessionHTTPClient()) throws -> LLMClient {
         guard let key = try secrets.read(provider.keychainKey), !key.isEmpty else { throw LLMError.missingKey }
         switch provider {
-        case .anthropic: return AnthropicClient(apiKey: key, http: http)
-        case .openAI: return OpenAIClient(apiKey: key, http: http)
+        case .anthropic: return BudgetedLLMClient(AnthropicClient(apiKey: key, http: http))
+        case .openAI: return BudgetedLLMClient(OpenAIClient(apiKey: key, http: http))
         }
     }
 }

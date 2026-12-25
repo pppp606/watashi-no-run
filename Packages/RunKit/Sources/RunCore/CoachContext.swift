@@ -183,8 +183,22 @@ public enum CoachContext {
          "up_m": opt(s.gain.map { Int($0) }), "down_m": opt(s.loss.map { Int($0) })]
     }
 
+    /// ラップに、そのラップの間の平均ピッチ（歩/分）を足したもの。ピッチの記録がなければ null
+    public static func lapObjects(_ splits: [Split], cadence: [CadenceSample]) -> [[String: Any]] {
+        var start = 0.0
+        return splits.map { s in
+            var o = lapObject(s)
+            let end = start + s.seconds
+            let w = cadence.filter { $0.t >= start && $0.t < end }.map(\.spm)
+            o["cadence_spm"] = w.isEmpty ? NSNull() : Int((w.reduce(0, +) / Double(w.count)).rounded()) as Any
+            start = end
+            return o
+        }
+    }
+
     /// 走行中の状態の節（JSON）
-    public static func liveObject(tracker: RunTracker, now: Date, cue: Cue?, policy: RunPolicy, plan: String, spoken: [String]) -> [String: Any] {
+    /// - weather: 走り始めの天気（「気温3℃・体感0℃・風4m/s・晴れ」など）。取れなければ nil
+    public static func liveObject(tracker: RunTracker, now: Date, cue: Cue?, policy: RunPolicy, plan: String, spoken: [String], weather: String? = nil, area: String? = nil) -> [String: Any] {
         var trigger: Any = NSNull()
         if let cue { trigger = ["kind": cue.kind.label, "detail": cue.label] }
         return [
@@ -196,7 +210,9 @@ public enum CoachContext {
             "avg_pace": pace(tracker.averagePace),
             "recent_300m_pace": pace(tracker.recentPace()),
             "cadence_spm": opt(tracker.recentCadence.map { Int($0.rounded()) }),
-            "laps": tracker.splits.map(lapObject),
+            "laps": lapObjects(tracker.splits, cadence: tracker.cadence),
+            "weather": opt(weather),
+            "area": opt(area),
             "terrain": opt(policy.terrain?.rawValue),
             "elev_gain_m": opt(tracker.elevationGain.map { Int($0.rounded()) }),
             "elev_loss_m": opt(tracker.elevationLoss.map { Int($0.rounded()) }),
@@ -207,8 +223,8 @@ public enum CoachContext {
         ]
     }
 
-    public static func live(tracker: RunTracker, now: Date, cue: Cue?, policy: RunPolicy, plan: String, spoken: [String]) -> String {
-        json(liveObject(tracker: tracker, now: now, cue: cue, policy: policy, plan: plan, spoken: spoken))
+    public static func live(tracker: RunTracker, now: Date, cue: Cue?, policy: RunPolicy, plan: String, spoken: [String], weather: String? = nil, area: String? = nil) -> String {
+        json(liveObject(tracker: tracker, now: now, cue: cue, policy: policy, plan: plan, spoken: spoken, weather: weather, area: area))
     }
 
     /// 日付だけ（キャッシュする前提の部分に入れるので時刻を含めない）
