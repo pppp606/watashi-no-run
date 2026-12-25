@@ -1,4 +1,5 @@
 import Foundation
+import SeriesShared
 import Observation
 import RunCore
 import RunServices
@@ -32,6 +33,12 @@ final class AppModel {
     private(set) var previewText: String?
     private(set) var previewing = false
     private(set) var previewError: String?
+    /// 開始までの残り秒（カウントダウン中だけ）
+    private(set) var countdown: Int?
+    private var countdownTask: Task<Void, Never>?
+
+    /// 今の文章をまだ送っていない（送信ボタンを押すと読み上げ方を決め直す）
+    var planUnsent: Bool { previewText != planText.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     init(context: ModelContext) {
         self.context = context
@@ -73,6 +80,7 @@ final class AppModel {
 
     /// 前回アプリが途中で終了したランは、保存済みの所までで終わったことにする
     private func closeUnfinished() {
+        RunActivityController.endStale()
         let open = (try? context.fetch(FetchDescriptor<RunRecord>(predicate: #Predicate { !$0.finished }))) ?? []
         for r in open {
             r.finished = true
@@ -147,6 +155,29 @@ final class AppModel {
         } catch {
             if previewText == text { previewError = "端末内" }
         }
+    }
+
+    /// 開始ボタン：10秒数えてから走り始める。数字を毎秒読み上げる（画面を見ずに構えられるように）
+    func beginCountdown(from seconds: Int = 10) {
+        guard session == nil, countdown == nil else { return }
+        countdownTask = Task { @MainActor in
+            for n in stride(from: seconds, through: 1, by: -1) {
+                countdown = n
+                speech.speak("\(n)")
+                try? await Task.sleep(for: .seconds(1))
+                if Task.isCancelled { return }
+            }
+            countdown = nil
+            countdownTask = nil
+            startRun()
+        }
+    }
+
+    func cancelCountdown() {
+        countdownTask?.cancel()
+        countdownTask = nil
+        countdown = nil
+        speech.stopAll()
     }
 
     func startRun() {

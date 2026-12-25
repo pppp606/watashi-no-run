@@ -74,7 +74,7 @@ final class RunRecord {
 
     /// 目印の保存形式。選び方を変えたら version を上げ、古い形式は選び直す
     private struct SavedLandmarks: Codable { var version: Int; var items: [Landmark] }
-    static let landmarksVersion = 2
+    static let landmarksVersion = 3
 
     /// nil はまだ選んでいない（または選び方が変わった）
     var landmarks: [Landmark]? {

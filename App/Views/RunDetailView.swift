@@ -15,9 +15,6 @@ struct RunDetailView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !run.plan.isEmpty {
-                Text(run.plan).font(WFont.caption).foregroundStyle(WColor.secondary).padding(.top, WSpace.m)
-            }
             WMetricRow([
                 WMetric("距離", value: RunFormat.km(run.distance), unit: "km"),
                 WMetric("時間", value: RunFormat.duration(run.seconds)),
@@ -238,10 +235,17 @@ struct ChatSection: View {
     @State private var sending = false
     @State private var error: String?
     @State private var completion: (goal: GoalRecord, result: String)?
+    @FocusState private var focused: Bool
+    @Environment(KeyboardState.self) private var keyboard
+
+    /// 先頭は走る前に書いた今日の文章（本人の発言として）。その後にチャット
+    private var bubbles: [(role: ChatEntry.Role, text: String)] {
+        (run.plan.isEmpty ? [] : [(.user, run.plan)]) + run.chat.map { ($0.role, $0.text) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: WSpace.s) {
-            ForEach(Array(run.chat.enumerated()), id: \.offset) { _, m in
+            ForEach(Array(bubbles.enumerated()), id: \.offset) { _, m in
                 Text(m.text)
                     .font(WFont.body)
                     .fixedSize(horizontal: false, vertical: true)
@@ -278,7 +282,17 @@ struct ChatSection: View {
                         .padding(11)
                         .frame(minHeight: WSpace.tap)
                         .overlay(RoundedRectangle(cornerRadius: WRadius.control).stroke(WColor.border, lineWidth: 1))
+                        .focused($focused)
                         .accessibilityLabel("コーチへ")
+                    if focused {
+                        Button { focused = false } label: {
+                            Image(systemName: "keyboard.chevron.compact.down").font(.system(size: 17))
+                                .frame(width: WSpace.tap, height: WSpace.tap)
+                                .overlay(RoundedRectangle(cornerRadius: WRadius.control).stroke(WColor.rule))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("キーボードを閉じる")
+                    }
                     Button { Task { await send() } } label: {
                         Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold))
                             .frame(width: WSpace.tap, height: WSpace.tap)
@@ -294,6 +308,8 @@ struct ChatSection: View {
             }
         }
         .padding(.vertical, WSpace.l)
+        .onChange(of: focused) { _, f in keyboard.suppressed = f }
+        .onDisappear { keyboard.suppressed = false }
         .task(id: run.id) {
             if run.chat.isEmpty, model.hasCoach { await ask() }
         }

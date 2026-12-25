@@ -33,7 +33,9 @@ enum LandmarkService {
     private static func pick(for run: RunRecord, coach: Coach?, save: () -> Void, limit: Int) async -> [Landmark] {
         let keys = TrackKeyPoints.find(run.track, limit: limit + 2)
         guard !keys.isEmpty else { return [] }
-        let found = await candidates(around: keys)
+        let near = await candidates(around: keys)
+        let names = Set(near.map(\.0.name))
+        let found = near + (await famous(along: run.track)).filter { !names.contains($0.0.name) }
         guard !found.isEmpty else { return [] }   // 通信できないときは保存せず、次に開いたときにまた探す
 
         var chosen: [Landmark] = []
@@ -90,6 +92,34 @@ enum LandmarkService {
                 for a in p.areasOfInterest ?? [] { add(a, "名所・自然", k, c) }
                 if let s = p.subLocality ?? p.locality { add(s, "地名", k, c) }
             }
+        }
+        return out
+    }
+
+    /// コースのまわりで名の通った名所（地図の「名所」の検索で上位に出るもの）。要所の近くでなくても、
+    /// コースから1.5km以内なら候補にする（例：近くを通ったときのスカイツリー）。距離はコースからいちばん近い所まで
+    private static func famous(along track: [TrackPoint]) async -> [(Coach.LandmarkCandidate, CLLocationCoordinate2D)] {
+        var pts: [TrackPoint] = []
+        var next = 0.0
+        for p in track where p.d >= next { pts.append(p); next = p.d + 100 }
+        guard let lat0 = pts.map(\.lat).min(), let lat1 = pts.map(\.lat).max(),
+              let lon0 = pts.map(\.lon).min(), let lon1 = pts.map(\.lon).max() else { return [] }
+        let center = CLLocationCoordinate2D(latitude: (lat0 + lat1) / 2, longitude: (lon0 + lon1) / 2)
+        let margin = 1500.0
+        let height = Geo.distance(lat0, center.longitude, lat1, center.longitude) + margin * 2
+        let width = Geo.distance(center.latitude, lon0, center.latitude, lon1) + margin * 2
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = "名所"
+        request.resultTypes = .pointOfInterest
+        request.region = MKCoordinateRegion(center: center, latitudinalMeters: height, longitudinalMeters: width)
+        guard let items = try? await MKLocalSearch(request: request).start().mapItems else { return [] }
+        var out: [(Coach.LandmarkCandidate, CLLocationCoordinate2D)] = []
+        for item in items {
+            let c = coordinate(item)
+            let d = pts.map { Geo.distance($0.lat, $0.lon, c.latitude, c.longitude) }.min() ?? .infinity
+            guard d <= margin, let name = item.name?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { continue }
+            let category = item.pointOfInterestCategory?.rawValue.replacingOccurrences(of: "MKPOICategory", with: "") ?? ""
+            out.append((.init(name: name, category: category, near: "コース沿いの名所", distance: d), c))
         }
         return out
     }

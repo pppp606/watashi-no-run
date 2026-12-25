@@ -27,6 +27,7 @@ final class RunSession {
     @ObservationIgnored private let background: CoachBackground
     @ObservationIgnored private let context: ModelContext
     @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private let lockScreen = RunActivityController()
     /// 走り始めの天気（コーチに渡す）
     @ObservationIgnored var weather: String?
     /// いま走っている地区の名前（1kmごとに逆ジオコーディングで取り直す。コーチに渡す）
@@ -63,6 +64,7 @@ final class RunSession {
         cadence.onCadence = { [weak self] spm in self?.handleCadence(spm) }
         altitude.onAltitude = { [weak self] m in self?.handleAltitude(m) }
         location.start()
+        lockScreen.start(now: tracker.startedAt)
         altitude.start()
         cadence.start(from: tracker.startedAt)
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -91,6 +93,7 @@ final class RunSession {
         guard !isPaused, !isFinished else { return }
         tracker.pause(at: Date())
         isPaused = true
+        updateLockScreen(force: true)
         speech.speak("一時停止。")
         save()
     }
@@ -99,6 +102,7 @@ final class RunSession {
         guard isPaused, !isFinished else { return }
         tracker.resume(at: Date())
         isPaused = false
+        updateLockScreen(force: true)
         speech.speak("再開。")
     }
 
@@ -112,6 +116,7 @@ final class RunSession {
         location.stop()
         cadence.stop()
         altitude.stop()
+        lockScreen.end()
         let cue = Cue(kind: .finish, distance: tracker.distance, elapsed: tracker.elapsed(at: now))
         say(announcer.text(for: cue, policy: policy, tracker: tracker), kind: .finish, coach: false)
         record.endedAt = now
@@ -161,9 +166,15 @@ final class RunSession {
         tracker.addCadence(spm, at: Date())
     }
 
+    private func updateLockScreen(force: Bool = false) {
+        let now = Date()
+        lockScreen.update(distance: tracker.distance, moving: tracker.elapsed(at: now), paused: isPaused, now: now, force: force)
+    }
+
     private func tick() {
         guard !isFinished else { return }
         evaluate(now: Date())
+        updateLockScreen()
         if Date().timeIntervalSince(lastSave) >= 60 { save() }
     }
 

@@ -72,6 +72,7 @@ struct RootView: View {
             .onChange(of: tab, initial: true) { _, t in visited.insert(t) }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .keyboardDismissButton(keyboard)
+            .environment(keyboard)
             if !keyboard.isVisible {
                 WTabBar(items: [
                     .init(value: Tab.run, title: "ラン", symbol: "figure.run"),

@@ -6,6 +6,8 @@ import WatashiUI
 @MainActor @Observable
 final class KeyboardState {
     var isVisible = false
+    /// 入力欄の横に自分で閉じるボタンを置いている間は、右下のボタンを出さない（送信ボタンと重なるため）
+    var suppressed = false
     private var tokens: [NSObjectProtocol] = []
 
     init() {
@@ -43,7 +45,7 @@ extension View {
     /// キーボード表示中だけ、閉じるボタンを右下に重ねる
     func keyboardDismissButton(_ keyboard: KeyboardState) -> some View {
         overlay(alignment: .bottomTrailing) {
-            if keyboard.isVisible { KeyboardDismissButton() }
+            if keyboard.isVisible, !keyboard.suppressed { KeyboardDismissButton() }
         }
     }
 }

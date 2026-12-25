@@ -1,4 +1,5 @@
 import Foundation
+import SeriesShared
 import Testing
 import RunCore
 @testable import RunServices

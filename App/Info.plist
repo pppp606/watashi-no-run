@@ -28,6 +28,8 @@
 	<string>ランの距離とペース</string>
 	<key>NSMotionUsageDescription</key>
 	<string>ピッチと登り下り</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>location</string>
