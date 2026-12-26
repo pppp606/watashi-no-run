@@ -90,7 +90,8 @@ private struct PrepView: View {
             // 画面確認用の起動引数（-startRun：すぐに走行中の画面にする、-countdown：カウントダウンから）
             if ProcessInfo.processInfo.arguments.contains("-startRun") { model.startRun(); return }
             if ProcessInfo.processInfo.arguments.contains("-countdown") { model.beginCountdown(); return }
-            await model.refreshPreview()
+            // 起動しただけでは LLM を呼ばない（呼ぶたびに費用がかかる）。送信ボタンか開始で決める
+            model.showLocalPreview()
         }
     }
 }
