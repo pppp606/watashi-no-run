@@ -37,12 +37,15 @@ final class RunSession {
     @ObservationIgnored private var commentInFlight = false
     /// 走り始めてから LLM の読み上げ方が届くのを待っている
     @ObservationIgnored private var awaitingPolicy = false
+    /// 走る前に聞き始めて、まだ届いていない読み上げ方
+    @ObservationIgnored private var pendingPolicy: (@MainActor () async -> RunPolicy?)?
 
     /// 一言が届くまで待つ上限（これを過ぎたら捨てる）
     static let commentDeadline: TimeInterval = 30
 
     init(plan: String, policy: RunPolicy, policyIsFinal: Bool, coach: Coach?, background: CoachBackground,
-         speech: SpeechService, context: ModelContext, now: Date = Date()) {
+         speech: SpeechService, context: ModelContext, pendingPolicy: (@MainActor () async -> RunPolicy?)? = nil, now: Date = Date()) {
+        self.pendingPolicy = pendingPolicy
         self.plan = plan
         self.policy = policy
         self.coach = coach
@@ -72,7 +75,10 @@ final class RunSession {
         }
         let opening = policy.openingLine
         say("開始。" + (awaitingPolicy ? "" : opening), kind: .start, coach: !opening.isEmpty && !awaitingPolicy)
-        if awaitingPolicy, let coach {
+        if awaitingPolicy, let pendingPolicy {
+            // カウントダウン中に聞き始めたものを待つ
+            Task { self.applyStartPolicy(await pendingPolicy()) }
+        } else if awaitingPolicy, let coach {
             // 走る前に決まらなかったときは、走り始めてから決める。届くまでは端末内の読み上げ方
             let bg = background, plan = plan
             Task {

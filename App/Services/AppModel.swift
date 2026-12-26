@@ -137,16 +137,30 @@ final class AppModel {
 
     // MARK: 走る前
 
-    /// 文章から読み上げ方を決める（LLM、使えなければ端末内）
-    /// 起動時：前回の文章から端末内で読み上げ方を作って薄く出す（送るまでは未送信の扱い）
+    /// 起動時：前回の文章から端末内で読み上げ方を作って薄く出す（送るまでは未送信の扱い）。
+    /// 文章が空なら送るものがないので、送り済みの扱いにする（送信ボタンを押せる状態にしない）
     func showLocalPreview() {
         guard preview == nil else { return }
-        preview = PolicyFallback.policy(from: planText.trimmingCharacters(in: .whitespacesAndNewlines))
+        let text = planText.trimmingCharacters(in: .whitespacesAndNewlines)
+        preview = PolicyFallback.policy(from: text)
+        if text.isEmpty { previewText = text }
     }
 
+    /// 聞いている最中の読み上げ方（同じ文章で二重に LLM を呼ばないように）
+    @ObservationIgnored private var previewTask: (text: String, task: Task<Void, Never>)?
+
+    /// 文章から読み上げ方を決める（LLM、使えなければ端末内）。同じ文章で聞いている最中なら、その結果を待つ
     func refreshPreview() async {
         let text = planText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let p = previewTask, p.text == text { await p.task.value; return }
         guard previewText != text || preview?.source != .llm else { return }
+        let t = Task { await fetchPreview(text) }
+        previewTask = (text, t)
+        await t.value
+        if previewTask?.text == text { previewTask = nil }
+    }
+
+    private func fetchPreview(_ text: String) async {
         previewText = text
         preview = PolicyFallback.policy(from: text)
         previewError = nil
@@ -166,6 +180,8 @@ final class AppModel {
     /// 開始ボタン：10秒数えてから走り始める。数字を毎秒読み上げる（画面を見ずに構えられるように）
     func beginCountdown(from seconds: Int = 10) {
         guard session == nil, countdown == nil else { return }
+        // 数えている10秒の間に読み上げ方を聞き始める（走り始めに開始の一言が間に合うように。費用は開始後に聞くのと同じ1回）
+        if coach != nil { Task { await refreshPreview() } }
         countdownTask = Task { @MainActor in
             for n in stride(from: seconds, through: 1, by: -1) {
                 countdown = n
@@ -191,8 +207,17 @@ final class AppModel {
         let text = planText.trimmingCharacters(in: .whitespacesAndNewlines)
         let ready = previewText == text ? preview : nil
         let policy = ready ?? PolicyFallback.policy(from: text)
+        // カウントダウン中に聞き始めたものがまだ届いていなければ、走り始めてからその結果を使う（もう一度は呼ばない）
+        var pending: (@MainActor () async -> RunPolicy?)?
+        if ready?.source != .llm, let p = previewTask, p.text == text {
+            pending = { [weak self] in
+                await p.task.value
+                guard let self, self.previewText == text, self.preview?.source == .llm else { return nil }
+                return self.preview
+            }
+        }
         let s = RunSession(plan: text, policy: policy, policyIsFinal: ready?.source == .llm, coach: coach,
-                           background: background(), speech: speech, context: context)
+                           background: background(), speech: speech, context: context, pendingPolicy: pending)
         s.weather = weather
         session = s
         s.start()
