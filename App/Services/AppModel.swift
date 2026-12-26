@@ -138,6 +138,12 @@ final class AppModel {
     // MARK: 走る前
 
     /// 文章から読み上げ方を決める（LLM、使えなければ端末内）
+    /// 起動時：前回の文章から端末内で読み上げ方を作って薄く出す（送るまでは未送信の扱い）
+    func showLocalPreview() {
+        guard preview == nil else { return }
+        preview = PolicyFallback.policy(from: planText.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     func refreshPreview() async {
         let text = planText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard previewText != text || preview?.source != .llm else { return }
