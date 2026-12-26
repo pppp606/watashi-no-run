@@ -55,6 +55,8 @@ final class AppModel {
         LLMUsageLog.shared.sink = { u in
             SeriesUsageLog.append(SeriesUsage(at: Date(), app: "私のラン", model: u.model, input: u.input,
                                               cacheRead: u.cachedInput, cacheWrite: u.cacheWrite, output: u.output))
+            SeriesLog.event("llm_tokens", ["model": .tag(of: u.model), "in": .int(u.input), "cacheRead": .int(u.cachedInput),
+                                           "cacheWrite": .int(u.cacheWrite), "out": .int(u.output)])
         }
         #if DEBUG
         // 開発用：シミュレータの起動時に環境変数で渡したキーをキーチェーンへ入れる（ソースや設定ファイルには置かない）
@@ -66,11 +68,16 @@ final class AppModel {
         }
         if ProcessInfo.processInfo.arguments.contains("-resetLandmarks") {
             for r in runs { r.landmarksData = Data() }
-            try? context.save()
+            persist("save")
         }
         #endif
         _ = coach
         SpeechService.preloadVoices()
+    }
+
+    /// 保存する。失敗したら利用状況のログに残す
+    func persist(_ place: String) {
+        do { try context.save() } catch { SeriesLog.error(place, error) }
     }
 
     func reload() {
@@ -87,7 +94,8 @@ final class AppModel {
             r.endedAt = r.endedAt ?? r.startedAt.addingTimeInterval(r.seconds)
             if r.distance < 50 { context.delete(r) }
         }
-        try? context.save()
+        if !open.isEmpty { SeriesLog.event("run_recovered", ["count": .int(open.count)]) }
+        persist("closeUnfinished")
     }
 
     // MARK: コーチ
@@ -129,9 +137,11 @@ final class AppModel {
     func refreshWeather() async {
         if let at = weatherAt, Date().timeIntervalSince(at) < 1800 { return }
         guard let loc = LocationPermission.lastLocation else { return }
-        if let w = try? await WeatherClient().current(latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude) {
-            weather = w
+        do {
+            weather = try await WeatherClient().current(latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude)
             weatherAt = Date()
+        } catch {
+            SeriesLog.error("weather", error)
         }
     }
 
@@ -164,7 +174,7 @@ final class AppModel {
         previewText = text
         preview = PolicyFallback.policy(from: text)
         previewError = nil
-        guard let coach else { previewError = "LLMなし"; return }
+        guard let coach else { previewError = "LLMなし"; SeriesLog.event("policy", ["source": "noLLM"]); return }
         previewing = true
         defer { previewing = false }
         await refreshWeather()
@@ -172,14 +182,17 @@ final class AppModel {
             let p = try await coach.policy(plan: text, background: background(), weather: weather, timeout: 25)
             // 待っている間に文章が変わっていたら捨てる
             if previewText == text { preview = p }
+            SeriesLog.event("policy", ["source": "llm", "when": "before"])
         } catch {
             if previewText == text { previewError = "端末内" }
+            SeriesLog.event("policy", ["source": "fallback", "when": "before"])
         }
     }
 
     /// 開始ボタン：10秒数えてから走り始める。数字を毎秒読み上げる（画面を見ずに構えられるように）
     func beginCountdown(from seconds: Int = 10) {
         guard session == nil, countdown == nil else { return }
+        SeriesLog.tap("start", ["planSent": .bool(!planUnsent), "planLen": .int(planText.count)])
         // 数えている10秒の間に読み上げ方を聞き始める（走り始めに開始の一言が間に合うように。費用は開始後に聞くのと同じ1回）
         if coach != nil { Task { await refreshPreview() } }
         countdownTask = Task { @MainActor in
@@ -196,6 +209,7 @@ final class AppModel {
     }
 
     func cancelCountdown() {
+        SeriesLog.tap("countdown_cancel", ["left": .int(countdown ?? 0)])
         countdownTask?.cancel()
         countdownTask = nil
         countdown = nil
@@ -216,6 +230,7 @@ final class AppModel {
                 return self.preview
             }
         }
+        SeriesLog.event("run_start", ["policyReady": .bool(ready?.source == .llm), "pending": .bool(pending != nil), "hasCoach": .bool(coach != nil)])
         let s = RunSession(plan: text, policy: policy, policyIsFinal: ready?.source == .llm, coach: coach,
                            background: background(), speech: speech, context: context, pendingPolicy: pending)
         s.weather = weather
@@ -240,8 +255,9 @@ final class AppModel {
     }
 
     func delete(_ run: RunRecord) {
+        SeriesLog.tap("run_delete")
         context.delete(run)
-        try? context.save()
+        persist("save")
         reload()
     }
 
@@ -249,19 +265,21 @@ final class AppModel {
 
     @discardableResult
     func addGoal(_ text: String) -> GoalRecord {
+        SeriesLog.tap("goal_add")
         let g = GoalRecord(text: text)
         context.insert(g)
-        try? context.save()
+        persist("save")
         reload()
         return g
     }
 
     func saveGoals() {
-        try? context.save()
+        persist("save")
         reload()
     }
 
     func complete(_ goal: GoalRecord, result: String, at date: Date = Date()) {
+        SeriesLog.tap("goal_complete")
         goal.status = .done
         goal.completedAt = date
         goal.result = result
@@ -269,6 +287,7 @@ final class AppModel {
     }
 
     func delete(_ goal: GoalRecord) {
+        SeriesLog.tap("goal_delete")
         context.delete(goal)
         saveGoals()
     }
@@ -296,7 +315,7 @@ final class AppModel {
         c.append(ChatEntry(role: .assistant, text: reply.reply, at: Date()))
         r.chat = c
         if !reply.note.isEmpty { r.note = reply.note }
-        try? context.save()
+        persist("save")
         return reply
     }
 
@@ -304,6 +323,6 @@ final class AppModel {
         var c = r.chat
         c.append(ChatEntry(role: .user, text: text, at: Date()))
         r.chat = c
-        try? context.save()
+        persist("save")
     }
 }

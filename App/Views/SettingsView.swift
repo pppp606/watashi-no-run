@@ -1,6 +1,7 @@
 import AVFoundation
 import RunCore
 import RunServices
+import SeriesShared
 import SwiftUI
 import WatashiUI
 
@@ -207,6 +208,7 @@ private struct VoiceSection: View {
                 WEyebrow("読み上げ")
                 Picker("声", selection: Binding(get: { model.voiceID ?? voices.first?.identifier ?? "" }, set: {
                     model.voiceID = $0
+                    SeriesLog.tap("voice_change")
                     model.speech.speak("3キロ。4分32秒。目標どおり。")
                 })) {
                     ForEach(voices, id: \.identifier) { v in Text(SpeechService.label(v)).tag(v.identifier) }
@@ -218,6 +220,7 @@ private struct VoiceSection: View {
                     Self.rates.min(by: { abs($0.0 - model.speechRate) < abs($1.0 - model.speechRate) })?.0 ?? 0.52
                 }, set: {
                     model.speechRate = $0
+                    SeriesLog.tap("rate_change", ["rate": .num(Double($0))])
                     model.speech.speak("3キロ。4分32秒。目標どおり。")
                 }), accessibilityLabel: "速さ")
             }
@@ -249,6 +252,7 @@ private struct LLMSection: View {
                 WEyebrow("LLM")
                 WSegmented(LLMProvider.allCases.map { ($0, $0.label) }, selection: Binding(get: { model.llmSettings.provider }, set: {
                     model.llmSettings.provider = $0
+                    SeriesLog.tap("provider_change", ["to": .tag(of: $0.rawValue)])
                     load()
                 }), accessibilityLabel: "プロバイダー")
                 if !storedKeyExists { WStatusTag("キーなし", symbol: "key") }
@@ -316,7 +320,9 @@ private struct LLMSection: View {
             models = try await client.listModels()
             let missing = [modelInput, runModelInput].filter { id in !id.isEmpty && !models.contains { $0.id == id } }
             message = "OK（\(models.count)モデル）" + (missing.isEmpty ? "" : "・一覧にない：\(missing.joined(separator: "、"))")
+            SeriesLog.tap("llm_test", ["ok": true, "missing": .int(missing.count)])
         } catch {
+            SeriesLog.tap("llm_test", ["ok": false, "kind": .tag(of: SeriesLog.kind(of: error))])
             message = error.localizedDescription
         }
     }

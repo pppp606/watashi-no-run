@@ -87,6 +87,14 @@ final class FakeLLM: LLMClient, @unchecked Sendable {
 /// 実際の API を呼ぶ（課金が発生する）。RUN_LIVE=1 と ANTHROPIC_API_KEY / OPENAI_API_KEY を渡したときだけ動く
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["RUN_LIVE"] == "1"))
 struct LiveCoachTests {
+    /// 実際に呼んだ分を利用の記録に書く（定期点検では SERIES_CONTAINER_DIR で帳簿に向き、1日の上限に数える）
+    init() {
+        LLMUsageLog.shared.sink = { u in
+            SeriesUsageLog.append(SeriesUsage(at: Date(), app: "私のラン（テスト）", model: u.model, input: u.input,
+                                              cacheRead: u.cachedInput, cacheWrite: u.cacheWrite, output: u.output))
+        }
+    }
+
     func coaches() -> [(String, Coach)] {
         let env = ProcessInfo.processInfo.environment
         var out: [(String, Coach)] = []

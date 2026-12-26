@@ -41,8 +41,20 @@ public struct BudgetedLLMClient: LLMClient {
     public func listModels() async throws -> [LLMModel] { try await inner.listModels() }
     public func structuredJSON(system: String, messages: [LLMMessage], schemaName: String, schema: [String: Any],
                                model: String, maxTokens: Int, timeout: TimeInterval) async throws -> String {
-        if isOver() { throw LLMError.overBudget }
-        return try await inner.structuredJSON(system: system, messages: messages, schemaName: schemaName, schema: schema,
-                                              model: model, maxTokens: maxTokens, timeout: timeout)
+        if isOver() {
+            SeriesLog.llm(purpose: schemaName, model: model, seconds: 0, result: "overBudget")
+            throw LLMError.overBudget
+        }
+        // 利用状況のログ：用途（スキーマ名）、モデル、かかった時間、結果（トークン数は利用の記録の側で書く）
+        let start = Date()
+        do {
+            let out = try await inner.structuredJSON(system: system, messages: messages, schemaName: schemaName, schema: schema,
+                                                     model: model, maxTokens: maxTokens, timeout: timeout)
+            SeriesLog.llm(purpose: schemaName, model: model, seconds: Date().timeIntervalSince(start), result: "ok")
+            return out
+        } catch {
+            SeriesLog.llm(purpose: schemaName, model: model, seconds: Date().timeIntervalSince(start), result: SeriesLog.kind(of: error))
+            throw error
+        }
     }
 }

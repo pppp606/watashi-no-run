@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import RunCore
 import RunServices
+import SeriesShared
 import SwiftData
 
 /// 1回のランの最中。測位 → きっかけの判定（端末内）→ 数値の読み上げ → コーチの一言（LLM、届いたら）
@@ -57,7 +58,7 @@ final class RunSession {
         self.record = RunRecord(startedAt: now, plan: plan, policy: policy)
         self.awaitingPolicy = !policyIsFinal && coach != nil
         context.insert(record)
-        try? context.save()
+        do { try context.save() } catch { SeriesLog.error("runSave", error) }
     }
 
     // MARK: 開始・一時停止・終了
@@ -90,6 +91,7 @@ final class RunSession {
 
     private func applyStartPolicy(_ p: RunPolicy?) {
         awaitingPolicy = false
+        SeriesLog.event("policy", ["source": p == nil ? "fallback" : "llm", "when": "afterStart", "sec": .num(Date().timeIntervalSince(tracker.startedAt))])
         guard let p, !isFinished else { return }
         setPolicy(p)
         if !p.openingLine.isEmpty { say(p.openingLine, kind: .start, coach: true) }
@@ -99,6 +101,7 @@ final class RunSession {
         guard !isPaused, !isFinished else { return }
         tracker.pause(at: Date())
         isPaused = true
+        SeriesLog.tap("run_pause", ["m": .int(Int(tracker.distance))])
         updateLockScreen(force: true)
         speech.speak("一時停止。")
         save()
@@ -108,6 +111,7 @@ final class RunSession {
         guard isPaused, !isFinished else { return }
         tracker.resume(at: Date())
         isPaused = false
+        SeriesLog.tap("run_resume")
         updateLockScreen(force: true)
         speech.speak("再開。")
     }
@@ -127,6 +131,9 @@ final class RunSession {
         say(announcer.text(for: cue, policy: policy, tracker: tracker), kind: .finish, coach: false)
         record.endedAt = now
         record.finished = true
+        SeriesLog.event("run_finish", ["m": .int(Int(tracker.distance)), "sec": .int(Int(tracker.elapsed(at: now))),
+                                       "cues": .int(spoken.count), "coach": .int(spoken.filter(\.coach).count),
+                                       "gpsWeak": .int(spoken.filter { $0.kind == .gpsWeak }.count), "terrain": .tag(of: policy.terrain?.rawValue ?? "unknown")])
         save(now: now)
         if let coach, tracker.distance >= 200 {
             let live = liveText(cue: cue, now: now)
@@ -214,7 +221,12 @@ final class RunSession {
             let c = try? await coach.comment(live: live, background: bg, timeout: Self.commentDeadline)
             await MainActor.run {
                 self.commentInFlight = false
-                guard let c, !self.isFinished, Date().timeIntervalSince(asked) <= Self.commentDeadline + 1 else { return }
+                let late = Date().timeIntervalSince(asked) > Self.commentDeadline + 1
+                // コーチの一言の行方：話した・言うことなし・遅れて捨てた・失敗・終了後
+                let outcome = c == nil ? "failed" : self.isFinished ? "afterFinish" : late ? "late" : c!.say.isEmpty ? "silent" : "spoken"
+                SeriesLog.event("coach_comment", ["cue": .tag(of: cue.kind.rawValue), "outcome": .tag(of: outcome),
+                                                  "sec": .num(Date().timeIntervalSince(asked)), "policyUpdate": .bool(c?.policyUpdate != nil)])
+                guard let c, !self.isFinished, !late else { return }
                 if !c.say.isEmpty { self.say(c.say, kind: cue.kind, coach: true) }
                 if let p = c.policyUpdate { self.setPolicy(self.policy.acceptingUpdate(p)) }
             }
@@ -251,6 +263,6 @@ final class RunSession {
         record.splits = tracker.splitsIncludingPartial(at: now)
         record.cadence = tracker.cadence
         record.spoken = spoken
-        try? context.save()
+        do { try context.save() } catch { SeriesLog.error("runSave", error) }
     }
 }

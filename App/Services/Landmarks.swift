@@ -2,6 +2,7 @@ import CoreLocation
 import MapKit
 import RunCore
 import RunServices
+import SeriesShared
 
 /// 図に添える目印の名前と位置
 struct Landmark: Codable, Equatable, Sendable {
@@ -36,7 +37,7 @@ enum LandmarkService {
         let near = await candidates(around: keys)
         let names = Set(near.map(\.0.name))
         let found = near + (await famous(along: run.track)).filter { !names.contains($0.0.name) }
-        guard !found.isEmpty else { return [] }   // 通信できないときは保存せず、次に開いたときにまた探す
+        guard !found.isEmpty else { SeriesLog.event("landmarks", ["result": "noCandidates"]); return [] }   // 通信できないときは保存せず、次に開いたときにまた探す
 
         var chosen: [Landmark] = []
         if let coach, let picks = try? await coach.pickLandmarks(found.map(\.0), plan: run.plan, limit: limit) {
@@ -44,8 +45,10 @@ enum LandmarkService {
         } else if coach == nil {
             chosen = fallback(found, keys: keys, limit: limit)
         } else {
+            SeriesLog.event("landmarks", ["result": "llmFailed", "candidates": .int(found.count)])
             return []   // LLM が失敗したときも保存しない
         }
+        SeriesLog.event("landmarks", ["result": coach == nil ? "fallback" : "llm", "candidates": .int(found.count), "chosen": .int(chosen.count)])
         #if DEBUG
         print("[目印] 候補:", found.map { "\($0.0.name)(\($0.0.category),\($0.0.near),\(Int($0.0.distance))m)" }.joined(separator: " / "))
         print("[目印] 選んだ:", chosen.map(\.name).joined(separator: " / "), coach == nil ? "（LLMなし）" : "（LLM）")

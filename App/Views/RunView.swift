@@ -1,4 +1,5 @@
 import RunCore
+import SeriesShared
 import SwiftUI
 import UIKit
 import WatashiUI
@@ -56,6 +57,7 @@ private struct PrepView: View {
                 let canSend = model.planUnsent && !model.previewing
                 Button {
                     focused = false
+                    SeriesLog.tap("plan_send", ["len": .int(model.planText.count)])
                     Task { await model.refreshPreview() }
                 } label: {
                     Image(systemName: "arrow.up")
@@ -177,7 +179,10 @@ private struct RunningView: View {
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: WRadius.control))
-                .onLongPressGesture(minimumDuration: 1.2, pressing: { holding = $0 }, perform: onFinish)
+                .onLongPressGesture(minimumDuration: 1.2, pressing: { p in
+                    holding = p
+                    if p { SeriesLog.tap("finish_press") }
+                }, perform: { SeriesLog.tap("finish"); onFinish() })
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { onFinish() }
                 .padding(.bottom, WSpace.l)

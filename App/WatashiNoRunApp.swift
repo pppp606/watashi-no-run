@@ -1,3 +1,4 @@
+import SeriesShared
 import SwiftData
 import SwiftUI
 import WatashiUI
@@ -7,7 +8,11 @@ struct WatashiNoRunApp: App {
     let container: ModelContainer
     @State private var model: AppModel
 
+    @Environment(\.scenePhase) private var scenePhase
+
     init() {
+        // 利用状況のログ（Library/Logs/series。種類・回数・時間だけで、文章・地名・位置は書かない）
+        SeriesLog.start()
         do {
             // App Group（シリーズ共有）を付けると、既定では保存先が共有の場所に移る。記録はこのアプリの場所に置いたままにする
             container = try ModelContainer(for: RunRecord.self, GoalRecord.self, configurations: ModelConfiguration(groupContainer: .none))
@@ -26,6 +31,9 @@ struct WatashiNoRunApp: App {
                 .preferredColorScheme(.light)
         }
         .modelContainer(container)
+        .onChange(of: scenePhase) { _, p in
+            if p == .active { SeriesLog.phase(active: true) } else if p == .background { SeriesLog.phase(active: false) }
+        }
     }
 }
 
@@ -69,7 +77,11 @@ struct RootView: View {
                     }
                 }
             }
-            .onChange(of: tab, initial: true) { _, t in visited.insert(t) }
+            .onChange(of: tab, initial: true) { _, t in
+                visited.insert(t)
+                SeriesLog.screen(t == .run ? "run" : t == .log ? (selectedRun == nil ? "log" : "detail") : "settings")
+            }
+            .onChange(of: selectedRun) { _, id in if tab == .log { SeriesLog.screen(id == nil ? "log" : "detail") } }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .keyboardDismissButton(keyboard)
             .environment(keyboard)

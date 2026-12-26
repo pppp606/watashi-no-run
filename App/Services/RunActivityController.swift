@@ -1,5 +1,6 @@
 import ActivityKit
 import Foundation
+import SeriesShared
 
 /// ロック画面のライブアクティビティを始め、距離と時間を更新し、終える
 @MainActor
@@ -16,9 +17,14 @@ final class RunActivityController {
     }
 
     func start(now: Date = Date()) {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { SeriesLog.event("live_activity", ["result": "disabled"]); return }
         let s = RunActivityAttributes.ContentState(distance: 0, timerStart: now, pausedSeconds: nil)
-        activity = try? Activity.request(attributes: RunActivityAttributes(), content: .init(state: s, staleDate: nil))
+        do {
+            activity = try Activity.request(attributes: RunActivityAttributes(), content: .init(state: s, staleDate: nil))
+            SeriesLog.event("live_activity", ["result": "started"])
+        } catch {
+            SeriesLog.error("liveActivity", error)
+        }
         last = s
         lastUpdate = now
     }

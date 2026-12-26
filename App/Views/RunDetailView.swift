@@ -1,6 +1,7 @@
 import Charts
 import RunCore
 import RunServices
+import SeriesShared
 import SwiftUI
 import WatashiUI
 
@@ -28,6 +29,9 @@ struct RunDetailView: View {
             WDisclosure("チャット", summary: run.chat.isEmpty ? "—" : "\(run.chat.count)件", showsRule: false, isExpanded: $chatOpen) {
                 ChatSection(model: model, run: run)
             }
+            .onChange(of: chatOpen) { _, o in SeriesLog.tap("chat_toggle", ["open": .bool(o)]) }
+            .onChange(of: lapsOpen) { _, o in SeriesLog.tap("laps_toggle", ["open": .bool(o)]) }
+            .onChange(of: spokenOpen) { _, o in SeriesLog.tap("spoken_toggle", ["open": .bool(o)]) }
         }
     }
 
@@ -215,9 +219,10 @@ struct RunChart: View {
                 .frame(height: 150)
                 .padding(.horizontal, WSpace.s)
                 .contentShape(Rectangle())
-                .onTapGesture { advance() }
+                .onTapGesture { advance(); SeriesLog.tap("chart_switch", ["to": .tag(of: metric.rawValue)]) }
                 .gesture(MagnifyGesture().updating($pinch) { v, s, _ in s = v.magnification }.onEnded { v in
                     zoom = min(8, max(1, zoom * v.magnification))
+                    SeriesLog.tap("chart_zoom", ["zoom": .num(Double(zoom))])
                 })
                 .accessibilityLabel("\(title)の図")
                 .accessibilityAddTraits(.isButton)
@@ -319,6 +324,7 @@ struct ChatSection: View {
         let t = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         input = ""
+        SeriesLog.tap("chat_send", ["len": .int(t.count)])
         model.appendUserMessage(t, to: run)
         await ask()
     }
@@ -333,6 +339,7 @@ struct ChatSection: View {
                 if g.index >= 1, g.index <= active.count { completion = (active[g.index - 1], g.result) }
             }
         } catch {
+            SeriesLog.error("chat", error)
             self.error = (error as? LocalizedError)?.errorDescription ?? "送れませんでした"
         }
     }
