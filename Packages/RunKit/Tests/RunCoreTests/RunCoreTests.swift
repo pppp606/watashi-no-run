@@ -485,3 +485,36 @@ func variableRun(start: Date, legs: [(seconds: Int, pace: Double)], accuracy: Do
         for a in k { for b in k where a != b { #expect(Geo.distance(a.lat, a.lon, b.lat, b.lon) >= 250) } }
     }
 }
+
+@Suite struct CountdownVoiceTests {
+    /// (声の長さ, そのあとの間) を並べた音。1000Hz
+    private func tones(_ parts: [(Int, Int)]) -> [Float] {
+        [Float](repeating: 0, count: 300) + parts.flatMap { [Float](repeating: 0.5, count: $0.0) + [Float](repeating: 0.001, count: $0.1) }
+    }
+
+    @Test func script() {
+        #expect(CountdownVoice.script(from: 3) == "3、2、1、スタート。")
+    }
+
+    @Test func splitsAtPausesButNotInsideWords() {
+        // 2つ目は語の中に0.1秒の途切れがある
+        let s = tones([(300, 400), (100, 100), (100, 400), (500, 300)])
+        #expect(CountdownVoice.split(s, sampleRate: 1000, count: 3) == [220..<700, 920..<1400, 1620..<2300])
+    }
+
+    @Test func refusesWrongCountLongNumbersAndSilence() {
+        #expect(CountdownVoice.split(tones([(300, 400), (300, 400)]), sampleRate: 1000, count: 3) == nil)
+        #expect(CountdownVoice.split(tones([(900, 400), (300, 400)]), sampleRate: 1000, count: 2) == nil)
+        // 最後（スタート）は長くてよい
+        #expect(CountdownVoice.split(tones([(300, 400), (900, 400)]), sampleRate: 1000, count: 2) != nil)
+        #expect(CountdownVoice.split([Float](repeating: 0.0005, count: 3000), sampleRate: 1000, count: 1) == nil)
+        #expect(CountdownVoice.split([], sampleRate: 1000, count: 1) == nil)
+    }
+
+    @Test func trimsSilence() {
+        let s = [Float](repeating: 0, count: 1000) + [Float](repeating: 0.5, count: 500) + [Float](repeating: 0.001, count: 2000)
+        #expect(CountdownVoice.voiced(s, sampleRate: 1000) == 990..<1560)
+        #expect(CountdownVoice.voiced([0, 0, 0], sampleRate: 1000).isEmpty)
+        #expect(CountdownVoice.voiced([], sampleRate: 1000).isEmpty)
+    }
+}

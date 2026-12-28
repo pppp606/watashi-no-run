@@ -63,7 +63,7 @@ final class RunSession {
 
     // MARK: 開始・一時停止・終了
 
-    func start() {
+    func start(announced: Bool = false) {
         location.onSample = { [weak self] s in self?.handle(sample: s) }
         cadence.onCadence = { [weak self] spm in self?.handleCadence(spm) }
         altitude.onAltitude = { [weak self] m in self?.handleAltitude(m) }
@@ -75,7 +75,8 @@ final class RunSession {
             MainActor.assumeIsolated { self?.tick() }
         }
         let opening = policy.openingLine
-        say("開始。" + (awaitingPolicy ? "" : opening), kind: .start, coach: !opening.isEmpty && !awaitingPolicy)
+        let line = awaitingPolicy ? "" : opening
+        say("開始。" + line, kind: .start, coach: !line.isEmpty, aloud: announced ? line : nil)
         if awaitingPolicy, let pendingPolicy {
             // カウントダウン中に聞き始めたものを待つ
             Task { self.applyStartPolicy(await pendingPolicy()) }
@@ -247,8 +248,9 @@ final class RunSession {
         record.policy = np
     }
 
-    private func say(_ text: String, kind: CueKind, coach: Bool) {
-        speech.speak(text)
+    /// aloud：記録に残す文と、声に出す文が違うとき
+    private func say(_ text: String, kind: CueKind, coach: Bool, aloud: String? = nil) {
+        speech.speak(aloud ?? text)
         let now = Date()
         spoken.append(SpokenEntry(t: tracker.elapsed(at: now), d: tracker.distance, kind: kind, text: text, coach: coach))
     }

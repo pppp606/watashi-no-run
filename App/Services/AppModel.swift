@@ -189,22 +189,18 @@ final class AppModel {
         }
     }
 
-    /// 開始ボタン：10秒数えてから走り始める。数字を毎秒読み上げる（画面を見ずに構えられるように）
+    /// 開始ボタン：「10秒でスタートします」のあと10秒数えて走り始める。数字は選んだ声で毎秒読み上げる（画面を見ずに構えられるように）
     func beginCountdown(from seconds: Int = 10) {
         guard session == nil, countdown == nil else { return }
         SeriesLog.tap("start", ["planSent": .bool(!planUnsent), "planLen": .int(planText.count)])
         // 数えている10秒の間に読み上げ方を聞き始める（走り始めに開始の一言が間に合うように。費用は開始後に聞くのと同じ1回）
         if coach != nil { Task { await refreshPreview() } }
         countdownTask = Task { @MainActor in
-            for n in stride(from: seconds, through: 1, by: -1) {
-                countdown = n
-                speech.speak("\(n)")
-                try? await Task.sleep(for: .seconds(1))
-                if Task.isCancelled { return }
-            }
-            countdown = nil
-            countdownTask = nil
-            startRun()
+            await speech.countDown(from: seconds, onCount: { countdown = $0 }, onZero: {
+                countdown = nil
+                countdownTask = nil
+                startRun(announced: true)
+            })
         }
     }
 
@@ -216,7 +212,8 @@ final class AppModel {
         speech.stopAll()
     }
 
-    func startRun() {
+    /// announced：カウントの終わりに「スタート。」と言ったので、開始を言い直さない
+    func startRun(announced: Bool = false) {
         guard session == nil else { return }
         let text = planText.trimmingCharacters(in: .whitespacesAndNewlines)
         let ready = previewText == text ? preview : nil
@@ -235,7 +232,7 @@ final class AppModel {
                            background: background(), speech: speech, context: context, pendingPolicy: pending)
         s.weather = weather
         session = s
-        s.start()
+        s.start(announced: announced)
         if weather == nil { Task { await refreshWeather(); s.weather = weather } }
     }
 
