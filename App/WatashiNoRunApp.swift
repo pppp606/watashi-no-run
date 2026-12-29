@@ -32,7 +32,11 @@ struct WatashiNoRunApp: App {
         }
         .modelContainer(container)
         .onChange(of: scenePhase) { _, p in
-            if p == .active { SeriesLog.phase(active: true) } else if p == .background { SeriesLog.phase(active: false) }
+            if p == .active {
+                SeriesLog.phase(active: true)
+                // 後ろにいる間に私のAPI でキーを入れ直していることがあるので、読み直す
+                model.invalidateCoach()
+            } else if p == .background { SeriesLog.phase(active: false) }
         }
     }
 }

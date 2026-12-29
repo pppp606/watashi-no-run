@@ -279,6 +279,8 @@ private struct LLMSection: View {
             }
         }
         .onAppear(perform: load)
+        // 私のAPI でキーを入れた・消したあとに戻ってきたとき、「キーなし」の表示を合わせる
+        .onChange(of: model.hasCoach) { _, has in storedKeyExists = has }
         // タブは切り替えても消えないので、入力のたびに保存する
         .onChange(of: modelInput) { _, _ in commitModels() }
         .onChange(of: runModelInput) { _, _ in commitModels() }

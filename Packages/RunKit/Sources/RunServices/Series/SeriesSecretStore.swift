@@ -1,24 +1,46 @@
 import Foundation
 import SeriesShared
 
+extension SeriesKeychain: SecretStore {}
+
 /// API キーはシリーズ共有のキーチェーン（私のAPI が管理）から読む。
 /// 共有の場所になく、このアプリだけの場所（前の版で保存したキー）にあれば、共有の場所へ写してから返す
 public struct SeriesSecretStore: SecretStore {
-    let shared: SeriesKeychain
+    let shared: SecretStore
     let legacy: SecretStore
 
-    public init(shared: SeriesKeychain = SeriesKeychain(), legacy: SecretStore = KeychainStore()) {
+    public init(shared: SecretStore = SeriesKeychain(), legacy: SecretStore = KeychainStore()) {
         self.shared = shared
         self.legacy = legacy
     }
 
     /// key は LLMProvider.keychainKey（"apiKey.anthropic" など）。共有の名前と同じ
     public func read(_ key: String) throws -> String? {
-        if let v = try? shared.read(key), !v.isEmpty { return v }
-        guard let old = try legacy.read(key), !old.isEmpty else { return nil }
-        // 共有の場所に書けなければ（entitlements がないなど）、前の場所のキーをそのまま使う
-        try? shared.write(key, value: old)
+        var failure: Error?
+        do {
+            if let v = try shared.read(key), !v.isEmpty {
+                Self.log(key, source: "shared")
+                return v
+            }
+        } catch { failure = error }
+        guard let old = try legacy.read(key), !old.isEmpty else {
+            Self.log(key, source: "none", failure)
+            return nil
+        }
+        // 共有の場所に「ない」と分かったときだけ写す。読めなかっただけのときに写すと、新しいキーを古いキーで上書きしかねない
+        if failure == nil { try? shared.write(key, value: old) }
+        Self.log(key, source: "legacy", failure)
         return old
+    }
+
+    /// 利用状況のログ：キーをどこから読んだか（認証に失敗したときの切り分け用）。キーの中身や長さは書かない
+    private static func log(_ key: String, source: String, _ failure: Error? = nil) {
+        var f: [String: SeriesLogValue] = ["name": .tag(of: key), "source": .tag(of: source)]
+        if let failure {
+            if case SeriesKeychain.KeychainError.status(let s) = failure { f["sharedStatus"] = .int(Int(s)) }
+            else { f["sharedError"] = .tag(of: SeriesLog.kind(of: failure)) }
+        }
+        SeriesLog.event("llm_key", f)
     }
 
     public func write(_ key: String, value: String) throws { try shared.write(key, value: value) }

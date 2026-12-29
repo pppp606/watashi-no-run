@@ -412,6 +412,36 @@ struct LiveCoachTests {
         #expect(LLMProvider.openAI.keychainKey == SeriesShared.keyAccount("openAI"))
     }
 
+    /// 共有の場所のキーを優先し、入れ直したら次に読んだときから新しいキーになる
+    @Test func sharedKeyWins() throws {
+        let shared = InMemorySecretStore(["k": "a"]), legacy = InMemorySecretStore(["k": "old"])
+        let store = SeriesSecretStore(shared: shared, legacy: legacy)
+        #expect(try store.read("k") == "a")
+        try shared.write("k", value: "b")
+        #expect(try store.read("k") == "b")
+    }
+
+    /// 共有の場所になければ、前の場所のキーを写して使う
+    @Test func legacyKeyIsCopied() throws {
+        let shared = InMemorySecretStore(), legacy = InMemorySecretStore(["k": "old"])
+        #expect(try SeriesSecretStore(shared: shared, legacy: legacy).read("k") == "old")
+        #expect(try shared.read("k") == "old")
+    }
+
+    /// 共有の場所を読めなかっただけのときは、前の場所のキーで上書きしない
+    @Test func unreadableSharedKeyIsNotOverwritten() throws {
+        let shared = UnreadableStore()
+        #expect(try SeriesSecretStore(shared: shared, legacy: InMemorySecretStore(["k": "old"])).read("k") == "old")
+        #expect(shared.writes == 0)
+    }
+
+    final class UnreadableStore: SecretStore, @unchecked Sendable {
+        var writes = 0
+        func read(_ key: String) throws -> String? { throw SeriesKeychain.KeychainError.status(-25308) }
+        func write(_ key: String, value: String) throws { writes += 1 }
+        func delete(_ key: String) throws {}
+    }
+
     /// 上限に達していたら LLM を呼ばない
     @Test func budgetBlocksCalls() async {
         let fake = FakeLLM([#"{"say":"x"}"#])
