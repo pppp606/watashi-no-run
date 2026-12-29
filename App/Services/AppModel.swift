@@ -100,7 +100,7 @@ final class AppModel {
 
     // MARK: コーチ
 
-    /// キーチェーンを読むのは設定が変わったときだけにする（画面を描くたびに読まない）
+    /// キーチェーンを読むのは、設定が変わったときと前面に来たときだけにする（画面を描くたびに読まない）
     @ObservationIgnored private var coachCache: Coach??
     /// コーチが使えるか（キーがあるか）。画面の表示切り替えに使う
     private(set) var hasCoach = false
@@ -116,7 +116,7 @@ final class AppModel {
         return c
     }
 
-    /// プロバイダー・モデル・キーが変わったら呼ぶ
+    /// プロバイダー・モデルが変わったとき、キーが変わったかもしれないとき（前面に来たとき）に呼ぶ。走っている最中のランには影響しない
     func invalidateCoach() {
         coachCache = nil
         _ = coach

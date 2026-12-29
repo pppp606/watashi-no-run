@@ -100,7 +100,7 @@ LLM が使えないとき、または開始までに決まらないときは、�
 
 ## シリーズ共有（私のAPI）
 
-- キーは私のAPI で入れる。私のランは共有のキーチェーンから読むだけ（`SeriesSecretStore`）。
+- キーは私のAPI で入れる。私のランは共有のキーチェーンから読むだけ（`SeriesSecretStore`）。前面に来るたびに読み直すので、私のAPI で入れ直したキーは、私のランに戻ればすぐ使われる（走っている最中のランは、始めたときのキーのまま）。キーをどこから読んだか（共有・前の場所・なし）は利用状況のログに残す。
 - LLM を呼ぶたびに、トークン数を App Group `group.local.watashi.shared` の `usage/私のラン.jsonl` に書く（`LLMUsageLog.sink` → `SeriesUsageLog`）。私のAPI が単価を掛けて使用額を出す。
 - 私のAPI で月の上限を決めると、上限に達した月は LLM を呼ばない（`BudgetedLLMClient`）。数値の読み上げと記録は止まらない。
 - 共有の決まりは watashi-no-kihon の Swift パッケージ `SeriesShared` を参照する（~/Dev に並べて置き、フォルダの場所 `../watashi-no-kihon` で参照）。
