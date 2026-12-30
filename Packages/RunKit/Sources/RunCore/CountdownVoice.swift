@@ -3,6 +3,35 @@ import Foundation
 /// 開始前のカウントを声で読むための決まり。音そのものの再生は扱わない
 public enum CountdownVoice {
     public static let announcement = "10秒でスタートします。"
+    /// コーチ（LLM）が使えないまま走り始めるときに、案内の前に言う
+    public static let coachWarning = "コーチにつながりません。"
+
+    /// 案内からスタートまでを1本の音にする。lead は前から順に話す声、digits は 数字 → 声（0は「スタート。」）。
+    /// 1本にするのは、画面を消しても音が途切れず、アプリが止められないようにするため。
+    /// - Returns: 音と、最初の数字が鳴る時刻（秒）
+    public static func timeline(lead: [[Float]], digits: [Int: [Float]], from seconds: Int, sampleRate: Double) -> (samples: [Float], countStart: TimeInterval) {
+        let gap = [Float](repeating: 0, count: Int(sampleRate * 0.3))
+        var out = lead.flatMap { $0 + gap }
+        let start = out.count
+        for n in stride(from: seconds, through: 0, by: -1) {
+            let at = start + Int(Double(seconds - n) * sampleRate)
+            let clip = digits[n] ?? []
+            // スタートのあとは少しだけ無音を足す
+            let end = at + max(clip.count, n == 0 ? Int(sampleRate * 0.1) : Int(sampleRate))
+            if out.count < end { out += [Float](repeating: 0, count: end - out.count) }
+            for (i, v) in clip.enumerated() { out[at + i] += v }
+        }
+        return (out, Double(start) / sampleRate)
+    }
+
+    /// 声によってサンプルレートが違うので、直線補間でそろえる
+    public static func resample(_ s: [Float], from: Double, to: Double) -> [Float] {
+        guard from != to, from > 0, to > 0, s.count > 1 else { return s }
+        return (0..<Int(Double(s.count) * to / from)).map { i in
+            let x = Double(i) * from / to, k = min(Int(x), s.count - 1), next = min(k + 1, s.count - 1)
+            return s[k] + (s[next] - s[k]) * Float(x - Double(k))
+        }
+    }
 
     /// 数字は1つの文でまとめて作り、間で切り分ける。1語ずつ作ると「私の声」の声では無音や途切れた声になることがある（2026-12-28 に3つの声で確認）
     public static func script(from seconds: Int) -> String {

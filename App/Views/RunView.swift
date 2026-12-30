@@ -73,6 +73,9 @@ private struct PrepView: View {
                 .accessibilityLabel("送信")
             }
             .padding(.top, WSpace.s)
+            if let p = model.coachProblem {
+                WNotice("コーチ：\(p)", symbol: "exclamationmark.triangle").padding(.top, WSpace.m)
+            }
             Spacer()
             Button { focused = false; model.beginCountdown() } label: {
                 Image(systemName: "play.fill")

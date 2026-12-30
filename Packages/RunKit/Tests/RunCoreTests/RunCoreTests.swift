@@ -511,6 +511,21 @@ func variableRun(start: Date, legs: [(seconds: Int, pace: Double)], accuracy: Do
         #expect(CountdownVoice.split([], sampleRate: 1000, count: 1) == nil)
     }
 
+    @Test func timelinePlacesDigitsOneSecondApart() {
+        let r = CountdownVoice.timeline(lead: [[Float](repeating: 0.2, count: 700)], digits: [2: [0.5, 0.5], 1: [0.6], 0: [Float](repeating: 0.7, count: 300)],
+                                        from: 2, sampleRate: 1000)
+        #expect(r.countStart == 1.0)
+        #expect(r.samples[699] == 0.2 && r.samples[700] == 0 && r.samples[1000] == 0.5 && r.samples[2000] == 0.6 && r.samples[3000] == 0.7)
+        #expect(r.samples.count == 3300)
+        // 声がなくても時間どおりの長さになる
+        #expect(CountdownVoice.timeline(lead: [], digits: [:], from: 3, sampleRate: 1000).samples.count == 3100)
+    }
+
+    @Test func resamples() {
+        #expect(CountdownVoice.resample([0, 1, 2, 3], from: 1, to: 2) == [0, 0.5, 1, 1.5, 2, 2.5, 3, 3])
+        #expect(CountdownVoice.resample([1, 2], from: 5, to: 5) == [1, 2])
+    }
+
     @Test func trimsSilence() {
         let s = [Float](repeating: 0, count: 1000) + [Float](repeating: 0.5, count: 500) + [Float](repeating: 0.001, count: 2000)
         #expect(CountdownVoice.voiced(s, sampleRate: 1000) == 990..<1560)

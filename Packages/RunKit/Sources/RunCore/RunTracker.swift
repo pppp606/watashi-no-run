@@ -33,6 +33,10 @@ public struct RunTracker: Sendable {
     public private(set) var elevationGain: Double?
     public private(set) var elevationLoss: Double?
 
+    private var stopDetector = StopDetector()
+    /// 信号などで止まったところ
+    public var stops: [RunStop] { stopDetector.stops }
+
     private var pausedTotal: TimeInterval = 0
     private var pausedAt: Date?
     private var segment = 0
@@ -113,6 +117,7 @@ public struct RunTracker: Sendable {
         distance += step
         anchor = s
         track.append(TrackPoint(lat: s.latitude, lon: s.longitude, t: t, d: distance, seg: segment, alt: altitude))
+        if track.count >= 2 { stopDetector.add(from: track[track.count - 2], to: track[track.count - 1]) }
         accumulateElevation()
         closeSplits(previous: (track.count >= 2 ? track[track.count - 2].t : t, before), current: (t, distance))
         return true
@@ -175,14 +180,14 @@ public struct RunTracker: Sendable {
                                gain: hasElev ? splitGain.rounded() : nil, loss: hasElev ? splitLoss.rounded() : nil)]
     }
 
-    /// 直近のペース（秒/km）。窓に足りないときは nil
+    /// 直近のペース（秒/km、止まっていた時間を除く）。窓に足りないときは nil
     public func recentPace() -> Double? {
         guard let last = track.last, last.d >= options.paceWindow else { return nil }
         // 同じ区間の中で、窓の距離だけ前の点を探す
         var i = track.count - 1
         while i > 0, track[i - 1].seg == last.seg, last.d - track[i].d < options.paceWindow { i -= 1 }
         let first = track[i]
-        let dd = last.d - first.d, dt = last.t - first.t
+        let dd = last.d - first.d, dt = last.t - first.t - stops.seconds(from: first.d, to: last.d)
         guard dd >= options.paceWindow * 0.8, dt >= options.paceMinSeconds else { return nil }
         return dt / dd * 1000
     }
@@ -192,6 +197,14 @@ public struct RunTracker: Sendable {
         guard d1 - d0 >= 50, let t0 = time(atDistance: d0), let t1 = time(atDistance: d1) else { return nil }
         return (t1 - t0) / (d1 - d0) * 1000
     }
+
+    /// 2つの距離の間の、止まっていた時間を除いた平均ペース（秒/km）
+    public func runningPace(from d0: Double, to d1: Double) -> Double? {
+        pace(from: d0, to: d1).map { $0 - stops.seconds(from: d0, to: d1) / (d1 - d0) * 1000 }
+    }
+
+    /// 調整ペース（秒/km）。止まっていなければ nil
+    public var adjustedPace: Double? { track.last.flatMap { stops.adjustedPace(seconds: $0.t, distance: distance) } }
 
     /// ある距離を通過した移動時間（補間）
     public func time(atDistance d: Double) -> Double? {

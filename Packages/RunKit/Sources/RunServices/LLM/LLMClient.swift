@@ -1,4 +1,5 @@
 import Foundation
+import SeriesShared
 
 public enum LLMProvider: String, Codable, Sendable, CaseIterable, Identifiable {
     case openAI, anthropic
@@ -16,7 +17,7 @@ public struct LLMModel: Hashable, Sendable, Identifiable {
 public enum LLMError: Error, LocalizedError, Equatable {
     case missingKey
     case missingModel
-    case unauthorized
+    case unauthorized(String)
     case permissionDenied(String)
     case modelNotFound(String)
     case rateLimited(retryAfter: TimeInterval?)
@@ -33,7 +34,7 @@ public enum LLMError: Error, LocalizedError, Equatable {
         switch self {
         case .missingKey: "APIキーが設定されていません"
         case .missingModel: "モデルIDが設定されていません"
-        case .unauthorized: "認証に失敗しました。APIキーを確認してください"
+        case .unauthorized(let m): "キーが使えません（401）" + (m.isEmpty ? "" : "：\(m)")
         case .permissionDenied(let m): "このキーでは利用できません: \(m)"
         case .modelNotFound(let m): "モデルが見つかりません: \(m)"
         case .rateLimited(let r): "レート制限に達しました" + (r.map { "（約\(Int($0))秒後に再試行できます）" } ?? "")
@@ -46,6 +47,19 @@ public enum LLMError: Error, LocalizedError, Equatable {
         case .invalidResponse(let m): "応答を読み取れません: \(m)"
         case .overBudget: "今月の上限に達しています"
         }
+    }
+
+    /// 時間をおいても直らない、キー・権限・上限の問題
+    public var blocksCoach: Bool {
+        switch self {
+        case .missingKey, .unauthorized, .permissionDenied, .overBudget: true
+        default: false
+        }
+    }
+
+    /// 401 の理由（ログ用の決まった短い語。説明文そのものは書かない）
+    public var rejectionReason: String? {
+        if case .unauthorized(let m) = self { SeriesKeyRejection.reason(m) } else { nil }
     }
 }
 
@@ -110,7 +124,7 @@ enum LLMHTTP {
         guard !(200..<300).contains(status) else { return nil }
         let message = Self.errorMessage(data)
         switch status {
-        case 401: return .unauthorized
+        case 401: return .unauthorized(message)
         case 403: return .permissionDenied(message)
         case 404: return .modelNotFound(message)
         case 429:

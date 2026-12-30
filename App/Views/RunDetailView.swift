@@ -16,12 +16,22 @@ struct RunDetailView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            let stopped = run.stops.totalSeconds
+            let cadence = run.averageCadence.map { [WMetric("ピッチ", value: "\(Int($0.rounded()))")] } ?? []
             WMetricRow([
                 WMetric("距離", value: RunFormat.km(run.distance), unit: "km"),
                 WMetric("時間", value: RunFormat.duration(run.seconds)),
                 WMetric("平均", value: RunFormat.pace(run.averagePace), unit: "/km"),
-            ] + (run.averageCadence.map { [WMetric("ピッチ", value: "\(Int($0.rounded()))")] } ?? []))
+            ] + (stopped > 0 ? [] : cadence))
             .padding(.vertical, WSpace.m)
+            // 止まったランだけ：止まった時間の7割を引いたペースと、止まっていた時間
+            if stopped > 0 {
+                WMetricRow([
+                    WMetric("調整", value: RunFormat.pace(run.adjustedPace), unit: "/km"),
+                    WMetric("停止", value: RunFormat.duration(stopped)),
+                ] + cadence)
+                .padding(.bottom, WSpace.m)
+            }
             RunChart(track: run.track, cadence: run.cadence, spoken: run.spoken.filter(\.coach), average: run.averagePace)
                 .wBleed()
             laps
@@ -39,6 +49,10 @@ struct RunDetailView: View {
         let s = run.splits
         let fastest = s.filter { $0.distance >= 999 }.compactMap(\.pace).min()
         let hasElev = s.contains { $0.gain != nil }
+        let stops = run.stops
+        // ラップごとの停止（秒）
+        let stopped = Dictionary(uniqueKeysWithValues: zip(s, s.indices.map { i in s[..<i].reduce(0) { $0 + $1.distance } })
+            .map { ($0.index, stops.seconds(from: $1, to: $1 + $0.distance)) })
         let gain = Int(s.compactMap(\.gain).reduce(0, +))
         let summary = s.isEmpty ? "—" : "\(s.count)本" + (fastest.map { "・最速 \(RunFormat.pace($0))" } ?? "") + (hasElev ? "・登り \(gain)m" : "")
         return WDisclosure("ラップ", summary: summary, isExpanded: $lapsOpen) {
@@ -47,6 +61,9 @@ struct RunDetailView: View {
                     HStack {
                         Text(l.distance >= 999 ? "\(l.index)" : "\(l.index)（\(Int(l.distance))m）").frame(width: 80, alignment: .leading)
                         Spacer()
+                        if let st = stopped[l.index], st >= 1 {
+                            Text("停止 \(RunFormat.duration(st))").font(WFont.caption).foregroundStyle(WColor.secondary).monospacedDigit()
+                        }
                         if let g = l.gain, let lo = l.loss {
                             Text("+\(Int(g)) −\(Int(lo))").font(WFont.caption).foregroundStyle(WColor.secondary).monospacedDigit()
                                 .frame(width: 80, alignment: .trailing)

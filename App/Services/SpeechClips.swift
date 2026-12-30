@@ -3,7 +3,7 @@ import Foundation
 import RunCore
 
 /// 先に作っておく短い音声（前後の無音は除く）
-struct SpeechClip {
+struct SpeechClip: Codable {
     let samples: [Float]
     let sampleRate: Double
     var seconds: TimeInterval { Double(samples.count) / sampleRate }
@@ -48,10 +48,11 @@ final class SpeechClipRenderer: NSObject, AVSpeechSynthesizerDelegate {
         private var rate = 0.0
         private var continuation: CheckedContinuation<SpeechClip?, Never>?
         private var last: Date?
-        init(_ c: CheckedContinuation<SpeechClip?, Never>) { continuation = c }
+        private let idle: TimeInterval
+        init(_ c: CheckedContinuation<SpeechClip?, Never>, idle: TimeInterval) { continuation = c; self.idle = idle }
 
         /// 音が届いたあと、続きが来なくなった
-        var isIdle: Bool { lock.withLock { last.map { Date().timeIntervalSince($0) > 0.15 } ?? false } }
+        var isIdle: Bool { lock.withLock { last.map { Date().timeIntervalSince($0) > idle } ?? false } }
 
         /// 空のバッファは終わりの合図。ただし「私の声」の声では来ないことがあるので、ほかの方法でも終わりを見る
         func receive(_ buffer: AVAudioBuffer) {
@@ -74,14 +75,14 @@ final class SpeechClipRenderer: NSObject, AVSpeechSynthesizerDelegate {
         }
     }
 
-    /// 時間内に作れなければ nil
-    func render(_ text: String, voice: AVSpeechSynthesisVoice?, rate: Float, timeout: TimeInterval) async -> SpeechClip? {
+    /// 時間内に作れなければ nil。idle は、続きが来なくなってから終わりと見なすまでの時間
+    func render(_ text: String, voice: AVSpeechSynthesisVoice?, rate: Float, timeout: TimeInterval, idle: TimeInterval = 0.15) async -> SpeechClip? {
         let u = AVSpeechUtterance(string: text)
         u.voice = voice
         u.rate = rate
         var watchdog: Task<Void, Never>?
         let clip: SpeechClip? = await withCheckedContinuation { c in
-            let job = Job(c)
+            let job = Job(c, idle: idle)
             self.job = (ObjectIdentifier(u), job)
             watchdog = Task { @MainActor in
                 let limit = Date().addingTimeInterval(timeout)

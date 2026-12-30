@@ -1,6 +1,7 @@
 import ActivityKit
 import Foundation
 import SeriesShared
+import UIKit
 
 /// ロック画面のライブアクティビティを始め、距離と時間を更新し、終える
 @MainActor
@@ -8,6 +9,8 @@ final class RunActivityController {
     private var activity: Activity<RunActivityAttributes>?
     private var last: RunActivityAttributes.ContentState?
     private var lastUpdate = Date.distantPast
+    /// 後ろにいて始められなかった。前面に来たら始め直す
+    private var needsStart = false
 
     /// 前に終わらずに残ったもの（アプリが途中で終了したとき）を消す
     static func endStale() {
@@ -21,8 +24,10 @@ final class RunActivityController {
         let s = RunActivityAttributes.ContentState(distance: 0, timerStart: now, pausedSeconds: nil)
         do {
             activity = try Activity.request(attributes: RunActivityAttributes(), content: .init(state: s, staleDate: nil))
+            needsStart = false
             SeriesLog.event("live_activity", ["result": "started"])
         } catch {
+            needsStart = UIApplication.shared.applicationState != .active
             SeriesLog.error("liveActivity", error)
         }
         last = s
@@ -31,6 +36,7 @@ final class RunActivityController {
 
     /// 距離の表示（10m）が変わったときだけ、5秒に1回まで更新する。一時停止・再開はすぐ
     func update(distance: Double, moving: Double, paused: Bool, now: Date = Date(), force: Bool = false) {
+        if needsStart, !paused, UIApplication.shared.applicationState == .active { start(now: now.addingTimeInterval(-moving)) }
         guard let activity else { return }
         let s = RunActivityAttributes.ContentState(distance: distance, timerStart: now.addingTimeInterval(-moving), pausedSeconds: paused ? moving : nil)
         if !force, let last {
@@ -46,6 +52,7 @@ final class RunActivityController {
     }
 
     func end() {
+        needsStart = false
         guard let activity else { return }
         let final = last
         self.activity = nil

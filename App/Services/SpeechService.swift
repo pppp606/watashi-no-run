@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import RunCore
+import SeriesShared
 
 /// iOS の声で読み上げる。他のアプリの音楽は止めず、読み上げる間だけ音量を下げる
 @MainActor
@@ -35,13 +36,12 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate {
 
     func stopAll() {
         synth.stopSpeaking(at: .immediate)
-        renderer.stop()
         clipPlayer?.stop()
         clipEnd = .distantPast
     }
 
     private var voice: AVSpeechSynthesisVoice? {
-        voiceID.flatMap(AVSpeechSynthesisVoice.init(identifier:)) ?? Self.bestVoice()
+        voiceID.flatMap { id in Self.voicesCache?.first { $0.identifier == id } ?? AVSpeechSynthesisVoice(identifier: id) } ?? Self.bestVoice()
     }
 
     private func activate() {
@@ -53,64 +53,101 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate {
 
     // MARK: カウントダウン
 
-    private let renderer = SpeechClipRenderer()
     private var clipPlayer: AVAudioPlayer?
     private var clipEnd = Date.distantPast
+    private var clips: CountdownClips?
+    private var preparing: (key: String, task: Task<CountdownClips?, Never>)?
+    private var counting = false
+    private var waitingVoices = false
 
-    /// 10秒前の案内を話しながら数字の声を作り、1秒ごとに鳴らす。onCount は画面の数字を変える時に、onZero は0になった時に呼ぶ。
-    /// 案内と数字は選んだ声で作る。声の準備に時間がかかりすぎるときは iOS の声に替え、それも作れなければ短い音で数える
-    func countDown(from seconds: Int, onCount: (Int) -> Void, onZero: () -> Void) async {
+    private func key(_ v: AVSpeechSynthesisVoice) -> String { "\(v.identifier)|\(rate)" }
+    private func matching(_ v: AVSpeechSynthesisVoice) -> CountdownClips? {
+        if clips == nil { clips = CountdownClips.load() }
+        return clips.flatMap { $0.voiceID == v.identifier && $0.rate == rate ? $0 : nil }
+    }
+
+    /// カウントの声を先に作っておく（開いたとき・声や速さを変えたとき）。1日たったものは作り直す（「私の声」で話し方を変えたときのため）
+    func prepareCountdown() {
+        // 声の一覧は時間がかかるので、裏で読み終わるのを待つ（画面を止めない）
+        guard Self.voicesCache != nil else {
+            if waitingVoices { return }
+            waitingVoices = true
+            Task { @MainActor in
+                let limit = Date().addingTimeInterval(60)
+                while Self.voicesCache == nil, Date() < limit { try? await Task.sleep(for: .milliseconds(100)) }
+                waitingVoices = false
+                if Self.voicesCache != nil { prepareCountdown() }
+            }
+            return
+        }
+        guard !counting, let voice else { return }
+        if let c = matching(voice), Date().timeIntervalSince(c.madeAt) < 86_400 { return }
+        let k = key(voice), rate = rate
+        if preparing?.key == k { return }
+        let previous = preparing?.task
+        preparing = (k, Task { @MainActor in
+            // 速さを続けて変えている間は待つ。前の分が終わってから作る
+            try? await Task.sleep(for: .milliseconds(600))
+            _ = await previous?.value
+            guard self.preparing?.key == k else { return nil }
+            // 「私の声」の声は、しばらく使っていないと最初の1回に十数秒かかることがある
+            let made = await CountdownClips.make(voice: voice, rate: rate, firstTimeout: 45, timeout: 30, idle: 1, attempts: 3)
+            if let made { self.clips = made; made.save() }
+            if self.preparing?.key == k { self.preparing = nil }
+            return made
+        })
+    }
+
+    /// 使うカウントの声：作ってあるもの → 作っている最中のもの（少し待つ） → iOS の声
+    private func countdownClips() async -> (clips: CountdownClips?, source: String) {
+        if let voice {
+            if let c = matching(voice) { return (c, "saved") }
+            if preparing?.key != key(voice) { prepareCountdown() }
+            let limit = Date().addingTimeInterval(8)
+            while preparing?.key == key(voice), Date() < limit, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
+            if let c = matching(voice) { return (c, "waited") }
+        }
+        guard !Task.isCancelled, let ios = AVSpeechSynthesisVoice(language: "ja-JP") else { return (nil, "tick") }
+        let c = await CountdownClips.make(voice: ios, rate: rate, firstTimeout: 3, timeout: 3, idle: 0.3, attempts: 1)
+        return (c, c == nil ? "tick" : "ios")
+    }
+
+    /// 案内のあと10秒数える。案内から「スタート。」までを1本の音で鳴らす。onCount は画面の数字を変える時に、onZero は0になった時に呼ぶ。
+    /// 声が用意できなければ短い音で数える。warnCoach なら、案内の前にコーチが使えないことを言う
+    func countDown(warnCoach: Bool, onCount: (Int) -> Void, onZero: () -> Void) async {
+        let seconds = CountdownClips.seconds
         // 数えている間は音量を下げたままにする
         activate()
         pending += 1
         defer { finished() }
         onCount(seconds)
-        var voice = self.voice
-        var intro = await renderer.render(CountdownVoice.announcement, voice: voice, rate: rate, timeout: 6)
+        let (c, source) = await countdownClips()
         if Task.isCancelled { return }
-        if intro == nil {
-            voice = AVSpeechSynthesisVoice(language: "ja-JP")
-            intro = await renderer.render(CountdownVoice.announcement, voice: voice, rate: rate, timeout: 3)
+        counting = true
+        defer { counting = false }
+        let rate = c?.intro.sampleRate ?? SpeechClip.tick.sampleRate
+        func at(_ clip: SpeechClip) -> [Float] { CountdownVoice.resample(clip.samples, from: clip.sampleRate, to: rate) }
+        let lead = [warnCoach ? c?.warning : nil, c?.intro].compactMap { $0 }.map(at)
+        let digits = Dictionary(uniqueKeysWithValues: (0...seconds).map { ($0, at(c?.digits[$0] ?? .tick)) })
+        let line = CountdownVoice.timeline(lead: lead, digits: digits, from: seconds, sampleRate: rate)
+        let clock = ContinuousClock(), start = clock.now + .seconds(line.countStart)
+        let playing = play(SpeechClip(samples: line.samples, sampleRate: rate))
+        SeriesLog.event("countdown", ["source": .tag(of: source), "playing": .bool(playing), "warned": .bool(warnCoach && c?.warning != nil)])
+        for n in stride(from: seconds, through: 0, by: -1) {
+            try? await clock.sleep(until: start + .seconds(seconds - n), tolerance: .milliseconds(5))
             if Task.isCancelled { return }
+            if n > 0 { onCount(n) }
         }
-        if let intro { play(intro) }
-        // 案内のあとに待たせすぎない。間に合わなければ短い音で数える
-        let limit = Date().addingTimeInterval(intro.map { max(6, $0.seconds + 3) } ?? 0)
-        let clips = await countClips(from: seconds, voice: voice, until: limit)
-        if Task.isCancelled { return }
-        try? await Task.sleep(for: .seconds(max(0, clipEnd.timeIntervalSinceNow) + 0.3))
-        if Task.isCancelled { return }
-        let clock = ContinuousClock(), start = clock.now
-        for n in stride(from: seconds, through: 1, by: -1) {
-            onCount(n)
-            play(clips[n] ?? .tick)
-            try? await clock.sleep(until: start + .seconds(seconds - n + 1), tolerance: .milliseconds(5))
-            if Task.isCancelled { return }
-        }
-        play(clips[0] ?? .tick)
+        SeriesLog.event("countdown_end", ["lateSec": .num(start.duration(to: clock.now) / .seconds(1) - Double(seconds))])
         onZero()
     }
 
-    /// 数字ごとの声。0は「スタート。」。全部をきれいに分けられなければ最後の3つだけにする
-    private func countClips(from seconds: Int, voice: AVSpeechSynthesisVoice?, until limit: Date) async -> [Int: SpeechClip] {
-        for first in Set([seconds, min(3, seconds)]).sorted(by: >) {
-            let left = limit.timeIntervalSinceNow
-            guard left > 0, let all = await renderer.render(CountdownVoice.script(from: first), voice: voice, rate: rate, timeout: left) else { return [:] }
-            if Task.isCancelled { return [:] }
-            if let parts = CountdownVoice.split(all.samples, sampleRate: all.sampleRate, count: first + 1) {
-                return Dictionary(uniqueKeysWithValues: parts.enumerated().map {
-                    (first - $0.offset, SpeechClip(samples: Array(all.samples[$0.element]), sampleRate: all.sampleRate))
-                })
-            }
-        }
-        return [:]
-    }
-
-    private func play(_ clip: SpeechClip) {
+    @discardableResult
+    private func play(_ clip: SpeechClip) -> Bool {
         clipPlayer?.stop()
         clipPlayer = try? AVAudioPlayer(data: clip.wav)
-        clipPlayer?.play()
         clipEnd = Date().addingTimeInterval(clip.seconds)
+        return clipPlayer?.play() ?? false
     }
 
     private func finished() {

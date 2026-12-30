@@ -20,7 +20,7 @@ final class RunSession {
 
     @ObservationIgnored private var engine: CueEngine
     @ObservationIgnored private var announcer = Announcer()
-    @ObservationIgnored private let location = LocationService()
+    @ObservationIgnored private let location: LocationService
     @ObservationIgnored private let cadence = CadenceService()
     @ObservationIgnored private let altitude = AltitudeService()
     @ObservationIgnored private let speech: SpeechService
@@ -45,8 +45,9 @@ final class RunSession {
     static let commentDeadline: TimeInterval = 30
 
     init(plan: String, policy: RunPolicy, policyIsFinal: Bool, coach: Coach?, background: CoachBackground,
-         speech: SpeechService, context: ModelContext, pendingPolicy: (@MainActor () async -> RunPolicy?)? = nil, now: Date = Date()) {
+         speech: SpeechService, context: ModelContext, location: LocationService? = nil, pendingPolicy: (@MainActor () async -> RunPolicy?)? = nil, now: Date = Date()) {
         self.pendingPolicy = pendingPolicy
+        self.location = location ?? LocationService()
         self.plan = plan
         self.policy = policy
         self.coach = coach
@@ -196,7 +197,7 @@ final class RunSession {
         guard !isPaused else { return }
         gpsWeak = tracker.isGPSWeak(at: now)
         if engine.baselinePace == nil, tracker.distance >= 3000 {
-            engine.baselinePace = tracker.pace(from: 1000, to: 3000)
+            engine.baselinePace = tracker.runningPace(from: 1000, to: 3000)
         }
         let snap = RunSnapshot(elapsed: tracker.elapsed(at: now), distance: tracker.distance, recentPace: tracker.recentPace(), gpsWeak: gpsWeak,
                                grade: tracker.recentGrade())

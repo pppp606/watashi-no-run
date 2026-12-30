@@ -412,6 +412,18 @@ struct LiveCoachTests {
         #expect(LLMProvider.openAI.keychainKey == SeriesShared.keyAccount("openAI"))
     }
 
+    /// 401 は説明文を画面用に残し、ログには種類と決まった語だけを出す
+    @Test func unauthorizedKeepsMessageOutOfLog() {
+        let body = Data(#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#.utf8)
+        let resp = HTTPURLResponse(url: URL(string: "https://example.com")!, statusCode: 401, httpVersion: nil, headerFields: nil)!
+        let e = LLMHTTP.mapStatus(401, data: body, headers: resp)
+        #expect(e == .unauthorized("invalid x-api-key"))
+        #expect(e?.errorDescription == "キーが使えません（401）：invalid x-api-key")
+        #expect(e?.rejectionReason == "invalid" && e?.blocksCoach == true)
+        #expect(e.map { SeriesLog.kind(of: $0) } == "LLMError.unauthorized")
+        #expect(!LLMError.overloaded.blocksCoach)
+    }
+
     /// 共有の場所のキーを優先し、入れ直したら次に読んだときから新しいキーになる
     @Test func sharedKeyWins() throws {
         let shared = InMemorySecretStore(["k": "a"]), legacy = InMemorySecretStore(["k": "old"])

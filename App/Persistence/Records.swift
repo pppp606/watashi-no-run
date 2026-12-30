@@ -71,6 +71,7 @@ final class RunRecord {
     @Transient private var cadenceCache: [CadenceSample]?
     @Transient private var spokenCache: [SpokenEntry]?
     @Transient private var chatCache: [ChatEntry]?
+    @Transient private var stopsCache: (count: Int, stops: [RunStop])?
 
     /// 目印の保存形式。選び方を変えたら version を上げ、古い形式は選び直す
     private struct SavedLandmarks: Codable { var version: Int; var items: [Landmark] }
@@ -112,6 +113,18 @@ final class RunRecord {
     }
 
     var averagePace: Double? { distance >= 100 ? seconds / distance * 1000 : nil }
+
+    /// 信号などで止まったところ。軌跡から求めるので、前の記録でも分かる
+    var stops: [RunStop] {
+        let t = track
+        if let c = stopsCache, c.count == t.count { return c.stops }
+        let v = StopDetector.stops(in: t)
+        stopsCache = (t.count, v)
+        return v
+    }
+
+    /// 調整ペース。止まっていなければ nil
+    var adjustedPace: Double? { stops.adjustedPace(seconds: seconds, distance: distance) }
 
     var averageCadence: Double? {
         let c = cadence
