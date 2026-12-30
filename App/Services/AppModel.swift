@@ -12,13 +12,19 @@ final class AppModel {
     let secrets: SecretStore = SeriesSecretStore()
     let speech = SpeechService()
 
-    var llmSettings: LLMSettings { didSet { llmSettings.save(); invalidateCoach() } }
+    var llmSettings: LLMSettings {
+        didSet {
+            llmSettings.save()
+            invalidateCoach()
+            if oldValue.provider != llmSettings.provider { checkCoach() }
+        }
+    }
     var voiceID: String? {
-        didSet { UserDefaults.standard.set(voiceID, forKey: "voiceID"); speech.voiceID = voiceID }
+        didSet { UserDefaults.standard.set(voiceID, forKey: "voiceID"); speech.voiceID = voiceID; speech.prepareCountdown() }
     }
     /// 声の速さ（AVSpeechUtterance の rate）
     var speechRate: Float {
-        didSet { UserDefaults.standard.set(speechRate, forKey: "speechRate"); speech.rate = speechRate }
+        didSet { UserDefaults.standard.set(speechRate, forKey: "speechRate"); speech.rate = speechRate; speech.prepareCountdown() }
     }
 
     private(set) var runs: [RunRecord] = []
@@ -122,6 +128,41 @@ final class AppModel {
         _ = coach
     }
 
+    /// コーチが使えない理由（画面に出す文）。使える・まだ分からないときは nil
+    private(set) var coachProblem: String?
+    @ObservationIgnored private var coachCheck: Task<Void, Never>?
+    @ObservationIgnored private var coachChecked = false
+
+    /// 前面に来たとき：キーを読み直して使えるか確かめ、カウントの声を用意する。走っている最中は何もしない
+    func becameActive() {
+        invalidateCoach()
+        guard session == nil, countdown == nil else { return }
+        checkCoach()
+        speech.prepareCountdown()
+    }
+
+    /// キーが使えるかを確かめる（モデルの一覧を取るだけで費用はかからない）
+    func checkCoach() {
+        coachChecked = true
+        coachCheck?.cancel()
+        let provider = llmSettings.provider, secrets = secrets
+        coachCheck = Task {
+            let started = Date()
+            var problem: Error?
+            do {
+                let client = try LLMFactory.client(for: provider, secrets: secrets)
+                if SeriesBudget.isOver() { throw LLMError.overBudget }
+                _ = try await client.testConnection()
+            } catch { problem = error }
+            if Task.isCancelled { return }
+            coachProblem = problem?.localizedDescription
+            var f: [String: SeriesLogValue] = ["result": .tag(of: problem.map { SeriesLog.kind(of: $0) } ?? "ok"), "sec": .num(Date().timeIntervalSince(started))]
+            if let r = (problem as? LLMError)?.rejectionReason { f["reason"] = .tag(of: r) }
+            SeriesLog.event("coach_check", f)
+            coachCheck = nil
+        }
+    }
+
     func background(excluding id: UUID? = nil, now: Date = Date()) -> CoachBackground {
         CoachBackground(goals: goals.map(\.goal),
                         history: runs.filter { $0.finished && $0.id != id && $0.distance >= 200 }.map(\.digest),
@@ -182,21 +223,33 @@ final class AppModel {
             let p = try await coach.policy(plan: text, background: background(), weather: weather, timeout: 25)
             // 待っている間に文章が変わっていたら捨てる
             if previewText == text { preview = p }
+            coachProblem = nil
             SeriesLog.event("policy", ["source": "llm", "when": "before"])
         } catch {
+            if let e = error as? LLMError, e.blocksCoach { coachProblem = e.localizedDescription }
             if previewText == text { previewError = "端末内" }
             SeriesLog.event("policy", ["source": "fallback", "when": "before"])
         }
     }
 
     /// 開始ボタン：「10秒でスタートします」のあと10秒数えて走り始める。数字は選んだ声で毎秒読み上げる（画面を見ずに構えられるように）
-    func beginCountdown(from seconds: Int = 10) {
+    func beginCountdown() {
         guard session == nil, countdown == nil else { return }
         SeriesLog.tap("start", ["planSent": .bool(!planUnsent), "planLen": .int(planText.count)])
         // 数えている10秒の間に読み上げ方を聞き始める（走り始めに開始の一言が間に合うように。費用は開始後に聞くのと同じ1回）
         if coach != nil { Task { await refreshPreview() } }
+        if !coachChecked { checkCoach() }
+        // 数えている間に画面を消しても止められず、そのまま走り始められるよう、前面にいるうちに測位を始める
+        let warm = LocationService()
+        warm.start()
+        warmLocation = warm
+        countdown = CountdownClips.seconds
         countdownTask = Task { @MainActor in
-            await speech.countDown(from: seconds, onCount: { countdown = $0 }, onZero: {
+            // 開いてすぐ押したときは、キーの確認を少しだけ待つ
+            let limit = Date().addingTimeInterval(2)
+            while coachCheck != nil, Date() < limit, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
+            if Task.isCancelled { return }
+            await speech.countDown(warnCoach: coachProblem != nil, onCount: { countdown = $0 }, onZero: {
                 countdown = nil
                 countdownTask = nil
                 startRun(announced: true)
@@ -204,7 +257,12 @@ final class AppModel {
         }
     }
 
+    /// 数えている間に始めた測位（走り始めたらランに渡す）
+    @ObservationIgnored private var warmLocation: LocationService?
+
     func cancelCountdown() {
+        warmLocation?.stop()
+        warmLocation = nil
         SeriesLog.tap("countdown_cancel", ["left": .int(countdown ?? 0)])
         countdownTask?.cancel()
         countdownTask = nil
@@ -229,7 +287,8 @@ final class AppModel {
         }
         SeriesLog.event("run_start", ["policyReady": .bool(ready?.source == .llm), "pending": .bool(pending != nil), "hasCoach": .bool(coach != nil)])
         let s = RunSession(plan: text, policy: policy, policyIsFinal: ready?.source == .llm, coach: coach,
-                           background: background(), speech: speech, context: context, pendingPolicy: pending)
+                           background: background(), speech: speech, context: context, location: warmLocation, pendingPolicy: pending)
+        warmLocation = nil
         s.weather = weather
         session = s
         s.start(announced: announced)

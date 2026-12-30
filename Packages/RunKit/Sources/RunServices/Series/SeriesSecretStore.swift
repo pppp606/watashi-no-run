@@ -76,6 +76,7 @@ public struct BudgetedLLMClient: LLMClient {
             return out
         } catch {
             SeriesLog.llm(purpose: schemaName, model: model, seconds: Date().timeIntervalSince(start), result: SeriesLog.kind(of: error))
+            if let r = (error as? LLMError)?.rejectionReason { SeriesLog.event("llm_rejected", ["reason": .tag(of: r)]) }
             throw error
         }
     }

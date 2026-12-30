@@ -34,8 +34,8 @@ struct WatashiNoRunApp: App {
         .onChange(of: scenePhase) { _, p in
             if p == .active {
                 SeriesLog.phase(active: true)
-                // 後ろにいる間に私のAPI でキーを入れ直していることがあるので、読み直す
-                model.invalidateCoach()
+                // 後ろにいる間に私のAPI でキーを入れ直していることがあるので、読み直して確かめる
+                model.becameActive()
             } else if p == .background { SeriesLog.phase(active: false) }
         }
     }

@@ -23,7 +23,9 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
     }
 
+    /// 前面にいる間に始める（後ろに回ってからでは始められない）。二度呼んでもよい
     func start() {
+        guard backgroundSession == nil else { return }
         requestAuthorization()
         manager.allowsBackgroundLocationUpdates = true
         manager.showsBackgroundLocationIndicator = true
