@@ -59,8 +59,9 @@ public struct RunReview: Sendable {
     public var terrain: RunPolicy.Terrain?
 
     public init(date: Date, plan: String, policySummary: String, distance: Double, seconds: Double, splits: [Split],
-                averageCadence: Double?, spoken: [String], note: String, terrain: RunPolicy.Terrain? = nil) {
+                averageCadence: Double?, spoken: [String], note: String, terrain: RunPolicy.Terrain? = nil, stops: [RunStop] = []) {
         self.terrain = terrain
+        self.stops = stops
         self.date = date
         self.plan = plan
         self.policySummary = policySummary
@@ -71,6 +72,9 @@ public struct RunReview: Sendable {
         self.spoken = spoken
         self.note = note
     }
+
+    /// 信号などで止まったところ
+    public var stops: [RunStop] = []
 
     var text: String {
         let f = CoachContext.dayFormatter(.current)
@@ -83,7 +87,9 @@ public struct RunReview: Sendable {
             "moving_time": RunFormat.duration(seconds),
             "avg_pace": CoachContext.pace(distance > 100 ? seconds / distance * 1000 : nil),
             "avg_cadence_spm": CoachContext.opt(averageCadence.map { Int($0.rounded()) }),
-            "laps": splits.map(CoachContext.lapObject),
+            "adjusted_pace": CoachContext.pace(stops.adjustedPace(seconds: seconds, distance: distance)),
+            "stops": CoachContext.stopsObject(stops, distance: distance),
+            "laps": CoachContext.lapObjects(splits, cadence: [], stops: stops),
             "terrain": CoachContext.opt(terrain?.rawValue),
             "elev_gain_m": CoachContext.opt(splits.contains { $0.gain != nil } ? Int(splits.compactMap(\.gain).reduce(0, +)) : nil),
             "elev_loss_m": CoachContext.opt(splits.contains { $0.loss != nil } ? Int(splits.compactMap(\.loss).reduce(0, +)) : nil),
@@ -135,6 +141,9 @@ public struct Coach: Sendable {
       up_m / down_m / elev_gain_m / elev_loss_m は気圧計による登り・下り（m）、grade_recent_pct は直近150mの勾配（%、登りが正）。null は高度なし。
       terrain は road（ロード）か trail（トレイル）、null は不明。
       laps の cadence_spm はそのラップの平均ピッチ（歩/分）。weather は走り始めの天気（気温・体感・風・天気）、area はいま走っている地区の名前、null は不明。
+    - 信号などの停止：avg_pace とラップの pace は止まった時間を含む。recent_300m_pace と running_pace は止まった時間を除いた走りのペース。
+      adjusted_pace は、止まった時間の7割だけを引いた目安（止まると回復するので、3割は残す）。stopped_sec / stops は止まった秒数と回数。null は停止なし。
+      止まって遅くなった分を責めない。走りの良し悪しは running_pace と recent_300m_pace で見る。止まった直後は回復していて速くなりやすいことも考える。
     - 路面と坂：ロードかトレイルかは、今日の文章と登り下りから読み取る。1kmで数十m以上の登り下りが続き、ペースが大きく揺れるならトレイルか山道と考える。
       トレイルではキロ何分のペースより、時間・呼吸・脚の残り具合で話す。急な登りは歩いてよいと伝え、下りは脚を使いすぎないよう、転ばないよう伝える。
       ロードでも坂ではペースが変わるので、登りで遅れたこと・下りで速くなったことを責めない。平地に戻ってからのペースで判断する。

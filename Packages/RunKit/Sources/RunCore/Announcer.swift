@@ -5,6 +5,9 @@ public struct Announcer: Sendable {
     /// 直前に定期の読み上げをした地点（間隔のペースの起点）
     public private(set) var lastPeriodic: (distance: Double, elapsed: Double) = (0, 0)
 
+    /// これより短い停止は読み上げない（秒）
+    static let stopWorthSaying = 10.0
+
     public init() {}
 
     /// 文を作る。tracker は今の状態
@@ -32,7 +35,17 @@ public struct Announcer: Sendable {
             // 直前の定期の地点からのペース。短すぎるときは直近のペース
             let span = cue.distance - lastPeriodic.distance
             let pace = span >= 150 ? (cue.elapsed - lastPeriodic.elapsed) / span * 1000 : tracker.recentPace()
-            if let pace, RunPolicy.paceRange.contains(pace) {
+            // 止まった時間があれば、その秒数と、除いたペースを足す。目標との差は走りのペースで比べる
+            let stopped = span >= 150 ? tracker.stops.seconds(from: lastPeriodic.distance, to: cue.distance) : 0
+            if let pace, stopped >= Self.stopWorthSaying {
+                let running = pace - stopped / span * 1000
+                parts.append(SpeechFormat.duration(pace.rounded(), withSeconds: true))
+                parts.append("停止\(SpeechFormat.duration(stopped.rounded(), withSeconds: true))")
+                if RunPolicy.paceRange.contains(running) {
+                    parts.append("走りは\(SpeechFormat.pace(running))")
+                    if let target { parts.append(SpeechFormat.diff(pace: running, target: target)) }
+                }
+            } else if let pace, RunPolicy.paceRange.contains(pace) {
                 parts.append(SpeechFormat.pace(pace))
                 if let target { parts.append(SpeechFormat.diff(pace: pace, target: target)) }
             }
@@ -53,6 +66,7 @@ public struct Announcer: Sendable {
         case .finish:
             var s = "終了。\(SpeechFormat.distance(tracker.distance))。\(SpeechFormat.duration(cue.elapsed, withSeconds: true))"
             if let a = tracker.averagePace { s += "。平均\(SpeechFormat.pace(a))" }
+            if tracker.stops.totalSeconds >= Self.stopWorthSaying, let a = tracker.adjustedPace { s += "。停止を調整して\(SpeechFormat.pace(a))" }
             return s + "。"
         }
     }

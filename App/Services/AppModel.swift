@@ -359,7 +359,7 @@ final class AppModel {
         RunReview(date: r.startedAt, plan: r.plan, policySummary: r.policy.summary, distance: r.distance, seconds: r.seconds,
                   splits: r.splits, averageCadence: r.averageCadence,
                   spoken: r.spoken.map { "\(RunFormat.km($0.d))km \($0.kind.label)：\($0.text)" }, note: r.note,
-                  terrain: r.policy.terrain)
+                  terrain: r.policy.terrain, stops: r.stops)
     }
 
     /// コーチに返事をもらう。chat が空なら最初の質問

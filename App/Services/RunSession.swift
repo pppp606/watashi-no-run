@@ -197,7 +197,7 @@ final class RunSession {
         guard !isPaused else { return }
         gpsWeak = tracker.isGPSWeak(at: now)
         if engine.baselinePace == nil, tracker.distance >= 3000 {
-            engine.baselinePace = tracker.pace(from: 1000, to: 3000)
+            engine.baselinePace = tracker.runningPace(from: 1000, to: 3000)
         }
         let snap = RunSnapshot(elapsed: tracker.elapsed(at: now), distance: tracker.distance, recentPace: tracker.recentPace(), gpsWeak: gpsWeak,
                                grade: tracker.recentGrade())
